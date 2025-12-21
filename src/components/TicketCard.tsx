@@ -1,0 +1,74 @@
+import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
+import { Badge } from "./ui/badge";
+import { Input } from "./ui/input";
+
+type Props = {
+  state: "idle" | "armed" | "saved" | "error";
+  flavorName: string | null;
+  barcode: string | null;
+  weightKg: number | null;
+  pricePerKg: number | null;
+  total: number | null;
+  message: string | null;
+  onPriceChange: (v: number | null) => void;
+};
+
+export default function TicketCard(p: Props) {
+  const label =
+    p.state === "idle" ? "IDLE" :
+    p.state === "armed" ? "ARMED" :
+    p.state === "saved" ? "SAVED" : "ERROR";
+
+  return (
+    <Card className="h-full">
+      <CardHeader className="flex flex-row items-center justify-between gap-2">
+        <CardTitle className="text-lg">Ticket</CardTitle>
+        <Badge aria-live="polite">{label}</Badge>
+      </CardHeader>
+
+      <CardContent className="space-y-3">
+        <div className="rounded-lg border p-4 space-y-2">
+          <div className="text-sm text-muted-foreground">Gusto</div>
+          <div className="text-2xl font-semibold">{p.flavorName ?? "—"}</div>
+
+          <div className="grid grid-cols-3 gap-3 pt-3">
+            <div>
+              <div className="text-sm text-muted-foreground">Peso</div>
+              <div className="text-xl font-medium">{p.weightKg != null ? `${p.weightKg.toFixed(3)} kg` : "—"}</div>
+            </div>
+
+            <div>
+              <div className="text-sm text-muted-foreground">$/kg</div>
+              <Input
+                inputMode="numeric"
+                placeholder="Ej: 9500"
+                aria-label="Precio por kilo"
+                value={p.pricePerKg ?? ""}
+                onChange={(e) => {
+                  const n = Number(String(e.target.value).replace(/[^\d]/g, ""));
+                  p.onPriceChange(Number.isFinite(n) && n > 0 ? n : null);
+                }}
+              />
+            </div>
+
+            <div>
+              <div className="text-sm text-muted-foreground">Total</div>
+              <div className="text-xl font-medium">{p.total != null ? `$${p.total}` : "—"}</div>
+            </div>
+          </div>
+
+          <div className="pt-3">
+            <div className="text-sm text-muted-foreground">Código</div>
+            <div className="font-mono text-sm break-all">{p.barcode ?? "—"}</div>
+          </div>
+        </div>
+
+        {p.message ? (
+          <div className="text-sm text-muted-foreground" aria-live="polite">
+            {p.message}
+          </div>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}

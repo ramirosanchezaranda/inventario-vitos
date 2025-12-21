@@ -1,0 +1,22 @@
+export type Flow = "in" | "out";
+export type Status = "ok" | "void" | "corrected";
+
+export type Flavor = {
+  id: string;
+  name: string;
+  sortOrder: number;
+  isActive: boolean;
+};
+
+export type Movement = {
+  id: string;
+  createdAt: string;      // ISO
+  flow: Flow;             // in/out
+  flavorName: string;     // guardamos name simple (sin FK para MVP)
+  barcode: string;
+  raw: string;
+  weightKg: number | null;
+  pricePerKg: number | null;
+  total: number | null;
+  status: Status;
+};
