@@ -2,19 +2,23 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import TicketCard from "./components/TicketCard";
 import FlavorPicker from "./components/FlavorPicker";
 import MovementsTable from "./components/MovementsTable";
+import StockTable from "./components/StockTable";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
 import { toast } from "./components/ui/sonner";
 import { Button } from "./components/ui/button";
 import ThemeToggle from "./components/ThemeToggle";
 
-import type { Flavor, Movement, Flow } from "./lib/types";
-import { exportCsv, insertMovement, listFlavors, listMovements, seedFlavorsIfEmpty, voidMovement } from "./lib/idb";
+import type { Flavor, Movement, Flow, StockItem } from "./lib/types";
+import { deleteFlavorMovements, exportPdfData, getStock, insertMovement, listFlavors, listMovements, seedFlavorsIfEmpty, setFlavorPricePerKg, voidMovement } from "./lib/idb";
 import { parseScan } from "./lib/scan";
+import jsPDF from "jspdf";
 
 export default function App() {
   const [flavors, setFlavors] = useState<Flavor[]>([]);
-  const [flow, setFlow] = useState<Flow>("out");
+  const [flow, setFlow] = useState<"in" | "out" | "stock">("out");
+  const [ticketFlow, setTicketFlow] = useState<"in" | "out">("out");
   const [rows, setRows] = useState<Movement[]>([]);
+  const [stockItems, setStockItems] = useState<StockItem[]>([]);
 
   const [selectedFlavor, setSelectedFlavor] = useState<string | null>(null);
   const [uiState, setUiState] = useState<"idle" | "armed" | "saved" | "error">("idle");
@@ -37,12 +41,15 @@ export default function App() {
   const isMobile = useMemo(() => window.innerWidth < 900, []);
 
   async function refresh() {
-    const [f, r] = await Promise.all([
-      listFlavors(),
-      listMovements(flow, 250)
-    ]);
+    if (flow === "stock") {
+      const stock = await getStock();
+      setStockItems(stock);
+    } else {
+      const r = await listMovements(flow, 250);
+      setRows(r);
+    }
+    const f = await listFlavors();
     setFlavors(f);
-    setRows(r);
   }
 
   useEffect(() => {
@@ -55,13 +62,24 @@ export default function App() {
 
   useEffect(() => {
     refresh();
+    // Actualizar ticketFlow cuando cambia el flow principal (excepto stock)
+    if (flow !== "stock") setTicketFlow(flow);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flow]);
 
   function selectFlavor(name: string) {
     setSelectedFlavor(name);
+    const found = flavors.find(f => f.name === name);
+    setTicketPricePerKg(found?.pricePerKg ?? null);
     setUiState("armed");
     setMessage("Esperando escaneo del ticket…");
+  }
+
+  async function setPriceAndPersist(v: number | null) {
+    setTicketPricePerKg(v);
+    if (!selectedFlavor) return;
+    setFlavors(prev => prev.map(f => f.name === selectedFlavor ? { ...f, pricePerKg: v } : f));
+    await setFlavorPricePerKg(selectedFlavor, v);
   }
 
   function resetTicketView() {
@@ -73,10 +91,11 @@ export default function App() {
   function cancelOp() {
     scanBufferRef.current = "";
     setSelectedFlavor(null);
+    setTicketPricePerKg(null);
     setUiState("idle");
     resetTicketView();
     setPendingScan(null);
-    setMessage("Operación cancelada.");
+    setMessage("Seleccioná un gusto para empezar.");
     toast("Cancelado", { description: "Operación cancelada." });
   }
 
@@ -96,7 +115,7 @@ export default function App() {
         : null;
 
     const saved = await insertMovement({
-      flow,
+      flow: ticketFlow,
       flavorName: selectedFlavor,
       barcode: pendingScan.barcode,
       raw: pendingScan.raw,
@@ -158,7 +177,48 @@ export default function App() {
         scanBufferRef.current = "";
         if (!raw) return;
 
+        // Detectar si es un PLU directo (5 dígitos o menos, sin otros caracteres)
+        const digitsOnly = raw.replace(/\D+/g, "");
+        if (digitsOnly.length > 0 && digitsOnly.length <= 5 && raw.length <= 8) {
+          // Es un PLU directo, auto-seleccionar gusto
+          const targetPluNum = Number(digitsOnly);
+          const match = flavors.find(f => f.plu != null && Number(f.plu) === targetPluNum);
+          if (match) {
+            setSelectedFlavor(match.name);
+            setTicketPricePerKg(match.pricePerKg ?? null);
+            setUiState("armed");
+            setMessage(`Gusto seleccionado: ${match.name}. Escaneá el ticket.`);
+            toast("PLU leído", { description: `${match.name} seleccionado` });
+          } else {
+            toast("PLU no encontrado", { description: `No hay gusto con PLU ${digitsOnly}` });
+          }
+          return;
+        }
+
+        // Es un barcode completo, parsear normalmente
         const parsed = parseScan(raw);
+        console.log("Parsed scan:", parsed);
+
+        let autoFlavorName: string | null = null;
+        if (parsed.plu) {
+          console.log("PLU detectado:", parsed.plu);
+          const targetNum = Number(parsed.plu);
+          console.log("PLU como número:", targetNum);
+          // PLU 1 = genérico (no auto-selecciona). PLU 0 y 2-62 = auto-seleccionan
+          if ((targetNum === 0 || (targetNum >= 2 && targetNum <= 62))) {
+            const match = flavors.find(f => f.plu != null && Number(f.plu) === targetNum);
+            console.log("Match encontrado:", match);
+            if (match) {
+              autoFlavorName = match.name;
+              setSelectedFlavor(match.name);
+              setTicketPricePerKg(match.pricePerKg ?? null);
+            }
+          } else {
+            console.log("PLU fuera de rango o es genérico (1)");
+          }
+        } else {
+          console.log("No se detectó PLU en el código de barras");
+        }
 
         // Preview only - leave pending for confirm
         setTicketBarcode(parsed.barcode);
@@ -172,7 +232,8 @@ export default function App() {
         setTicketTotal(totalPreview);
         setPendingScan({ raw: parsed.raw, barcode: parsed.barcode, weightKg: parsed.weightKg });
 
-        if (!selectedFlavor) {
+        const effectiveFlavor = autoFlavorName ?? selectedFlavor;
+        if (!effectiveFlavor) {
           setUiState("error");
           setMessage("Ticket leído. Seleccioná un gusto y tocá Confirmar.");
           toast("Falta gusto", { description: "Elegí un gusto para confirmar el ticket." });
@@ -192,7 +253,7 @@ export default function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedFlavor, flow, ticketPricePerKg]);
+  }, [selectedFlavor, flow, ticketPricePerKg, flavors]);
 
   async function onVoid(id: string) {
     await voidMovement(id);
@@ -200,15 +261,61 @@ export default function App() {
     toast("Anulado", { description: "Registro marcado como void." });
   }
 
+  async function onDeleteStock(flavorName: string) {
+    const count = await deleteFlavorMovements(flavorName);
+    await refresh();
+    toast("Stock reseteado", { description: `${flavorName} vuelto a 0 (${count} movimientos eliminados).` });
+  }
+
   async function onExport() {
-    const csv = await exportCsv();
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `helado-scan_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const rows = await exportPdfData();
+    const doc = new jsPDF();
+    
+    doc.setFontSize(16);
+    doc.text("Helado Scan - Movimientos", 14, 15);
+    
+    doc.setFontSize(10);
+    doc.text(`Fecha: ${new Date().toLocaleDateString("es-AR")}`, 14, 22);
+    
+    let y = 30;
+    const lineHeight = 6;
+    const pageHeight = doc.internal.pageSize.height;
+    
+    // Header
+    doc.setFontSize(9);
+    doc.text("Fecha/Hora", 14, y);
+    doc.text("Flujo", 50, y);
+    doc.text("Gusto", 70, y);
+    doc.text("Kg", 115, y);
+    doc.text("$/kg", 130, y);
+    doc.text("Total", 150, y);
+    doc.text("Estado", 170, y);
+    
+    y += lineHeight;
+    doc.setFontSize(8);
+    
+    for (const r of rows) {
+      if (y > pageHeight - 20) {
+        doc.addPage();
+        y = 15;
+      }
+      
+      const date = new Date(r.createdAt);
+      const dateStr = date.toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit" });
+      const timeStr = date.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" });
+      
+      doc.text(`${dateStr} ${timeStr}`, 14, y);
+      doc.text(r.flow === "in" ? "Entrada" : "Salida", 50, y);
+      doc.text(r.flavorName.substring(0, 20), 70, y);
+      doc.text(r.weightKg != null ? r.weightKg.toFixed(3) : "—", 115, y);
+      doc.text(r.pricePerKg != null ? `$${r.pricePerKg}` : "—", 130, y);
+      doc.text(r.total != null ? `$${r.total}` : "—", 150, y);
+      doc.text(r.status, 170, y);
+      
+      y += lineHeight;
+    }
+    
+    doc.save(`helado-scan_${new Date().toISOString().slice(0, 10)}.pdf`);
   }
 
   return (
@@ -233,35 +340,38 @@ export default function App() {
               pricePerKg={ticketPricePerKg}
               total={ticketTotal}
               message={message}
-              onPriceChange={(v) => setTicketPricePerKg(v)}
+              flow={ticketFlow}
+              onPriceChange={(v) => void setPriceAndPersist(v)}
+              onFlowChange={setTicketFlow}
             />
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <Button variant="secondary" onClick={cancelOp}>
-                Esc (Cancelar)
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <Button variant="danger" size="lg" onClick={cancelOp}>
+                ❌ Cancelar (Esc)
               </Button>
 
-              <Button onClick={confirmTicket} disabled={!pendingScan || !selectedFlavor}>
-                Confirmar
+              <Button variant="success" size="lg" onClick={confirmTicket} disabled={!pendingScan || !selectedFlavor}>
+                ✅ Confirmar Ticket
               </Button>
 
-              <div className="ml-auto text-xs text-muted-foreground">
-                {pendingScan ? "Ticket listo para confirmar" : "Escaneá un ticket"}
+              <div className="ml-auto text-sm font-medium text-muted-foreground">
+                {pendingScan ? "✓ Ticket listo para confirmar" : "Escaneá un ticket"}
               </div>
             </div>
           </div>
 
           <div className="rounded-xl border border-border bg-card p-3 w-full">
             <div className="flex flex-wrap items-center gap-2">
-              <Tabs value={flow} onValueChange={(v) => setFlow(v as Flow)}>
+              <Tabs value={flow} onValueChange={(v) => setFlow(v as "in" | "out" | "stock")}>
                 <TabsList>
                   <TabsTrigger value="in">Entrada</TabsTrigger>
                   <TabsTrigger value="out">Salida</TabsTrigger>
+                  <TabsTrigger value="stock">Stock</TabsTrigger>
                 </TabsList>
               </Tabs>
 
               <div className="ml-auto flex items-center gap-2">
-                <Button variant="secondary" size="sm" onClick={onExport}>
-                  Exportar CSV
+                <Button variant="warning" size="md" onClick={onExport}>
+                  📄 Exportar PDF
                 </Button>
                 <div className="hidden lg:block text-xs text-muted-foreground">
                   Atajos: Esc cancelar · / buscar gusto
@@ -270,7 +380,11 @@ export default function App() {
             </div>
 
             <div className="mt-3">
-              <MovementsTable rows={rows} onVoid={onVoid} />
+              {flow === "stock" ? (
+                <StockTable items={stockItems} onDelete={onDeleteStock} />
+              ) : (
+                <MovementsTable rows={rows} onVoid={onVoid} />
+              )}
             </div>
           </div>
 

@@ -1,9 +1,21 @@
 export type Flow = "in" | "out";
 export type Status = "ok" | "void" | "corrected";
 
+export type StockItem = {
+  id: string;
+  flavorName: string;
+  totalKg: number;
+  totalIn: number;
+  totalOut: number;
+  lastUpdated: string;
+  averagePricePerKg: number | null;
+};
+
 export type Flavor = {
   id: string;
   name: string;
+  plu: string | null;
+  pricePerKg: number | null;
   sortOrder: number;
   isActive: boolean;
 };

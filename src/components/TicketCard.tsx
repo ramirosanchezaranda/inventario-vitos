@@ -1,6 +1,7 @@
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { Badge } from "./ui/badge";
 import { Input } from "./ui/input";
+import { Button } from "./ui/button";
 
 type Props = {
   state: "idle" | "armed" | "saved" | "error";
@@ -10,7 +11,9 @@ type Props = {
   pricePerKg: number | null;
   total: number | null;
   message: string | null;
+  flow: "in" | "out";
   onPriceChange: (v: number | null) => void;
+  onFlowChange: (f: "in" | "out") => void;
 };
 
 export default function TicketCard(p: Props) {
@@ -27,6 +30,25 @@ export default function TicketCard(p: Props) {
       </CardHeader>
 
       <CardContent className="space-y-3">
+        <div className="flex gap-2">
+          <Button
+            variant={p.flow === "in" ? "success" : "secondary"}
+            size="sm"
+            onClick={() => p.onFlowChange("in")}
+            className="flex-1"
+          >
+            Entrada
+          </Button>
+          <Button
+            variant={p.flow === "out" ? "danger" : "secondary"}
+            size="sm"
+            onClick={() => p.onFlowChange("out")}
+            className="flex-1"
+          >
+            Salida
+          </Button>
+        </div>
+
         <div className="rounded-lg border p-4 space-y-2">
           <div className="text-sm text-muted-foreground">Gusto</div>
           <div className="text-2xl font-semibold">{p.flavorName ?? "—"}</div>

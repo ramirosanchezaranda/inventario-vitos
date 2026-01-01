@@ -1,0 +1,100 @@
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
+import { Button } from "./ui/button";
+import type { StockItem } from "../lib/types";
+
+type Props = {
+  items: StockItem[];
+  onDelete?: (flavorName: string) => void;
+};
+
+export default function StockTable({ items, onDelete }: Props) {
+  const KG_PER_POTE = 5; // Cada pote tiene 5kg
+
+  return (
+    <div className="rounded-lg border border-border overflow-hidden">
+      <div className="max-h-[calc(100vh-520px)] lg:max-h-[calc(100vh-300px)] overflow-auto">
+        <Table>
+          <TableHeader className="sticky top-0 z-10 bg-card">
+            <TableRow>
+              <TableHead className="sticky top-0 bg-card">Gusto</TableHead>
+              <TableHead className="sticky top-0 bg-card">Entrada</TableHead>
+              <TableHead className="sticky top-0 bg-card">Salida</TableHead>
+              <TableHead className="sticky top-0 bg-card">Kg Total</TableHead>
+              <TableHead className="sticky top-0 bg-card">Potes</TableHead>
+              <TableHead className="sticky top-0 bg-card">$/kg Promedio</TableHead>
+              <TableHead className="sticky top-0 bg-card">Valor Total</TableHead>
+              <TableHead className="sticky top-0 bg-card">Última Actualización</TableHead>
+              <TableHead className="sticky top-0 bg-card">Acciones</TableHead>
+            </TableRow>
+          </TableHeader>
+
+          <TableBody>
+            {items.map(item => {
+              const total = item.averagePricePerKg != null 
+                ? Math.round(item.totalKg * item.averagePricePerKg)
+                : null;
+              
+              // Calcular potes de entrada y salida
+              const potesIn = item.totalIn > 0 ? Math.ceil(item.totalIn / KG_PER_POTE) : 0;
+              const potesOut = item.totalOut > 0 ? Math.ceil(item.totalOut / KG_PER_POTE) : 0;
+              const potes = potesIn - potesOut; // Diferencia: entrada - salida
+              
+              const potesColor = 
+                potes >= 5 ? "bg-green-600 text-white" :
+                potes >= 2 ? "bg-yellow-500 text-black" :
+                potes < 0 ? "bg-red-600 text-white" :
+                "bg-red-600 text-white";
+              
+              const date = new Date(item.lastUpdated);
+              const dateStr = date.toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "2-digit" });
+              const timeStr = date.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" });
+
+              return (
+                <TableRow key={item.id}>
+                  <TableCell className="font-medium">{item.flavorName}</TableCell>
+                  <TableCell className="font-semibold text-green-600">
+                    {potesIn} {potesIn === 1 ? "pote" : "potes"} <span className="text-muted-foreground text-sm">({item.totalIn.toFixed(3)} kg)</span>
+                  </TableCell>
+                  <TableCell className="font-semibold text-red-600">
+                    {potesOut} {potesOut === 1 ? "pote" : "potes"} <span className="text-muted-foreground text-sm">({item.totalOut.toFixed(3)} kg)</span>
+                  </TableCell>
+                  <TableCell className={item.totalKg < 0 ? "text-red-600 font-semibold" : "font-semibold"}>
+                    {item.totalKg.toFixed(3)} kg
+                  </TableCell>
+                  <TableCell>
+                    <span className={`inline-block px-3 py-1 rounded-full font-bold text-sm ${potesColor}`}>
+                      {potes}
+                    </span>
+                  </TableCell>
+                  <TableCell>{item.averagePricePerKg != null ? `$${item.averagePricePerKg}` : "—"}</TableCell>
+                  <TableCell className="font-semibold">{total != null ? `$${total}` : "—"}</TableCell>
+                  <TableCell className="font-mono text-xs">{dateStr} {timeStr}</TableCell>
+                  <TableCell>
+                    {onDelete && (
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={() => onDelete(item.flavorName)}
+                        className="h-8 px-2 text-xs"
+                      >
+                        Eliminar
+                      </Button>
+                    )}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+
+            {items.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={9} className="text-center text-sm text-muted-foreground py-10">
+                  Sin stock todavía
+                </TableCell>
+              </TableRow>
+            ) : null}
+          </TableBody>
+        </Table>
+      </div>
+    </div>
+  );
+}

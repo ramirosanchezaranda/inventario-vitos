@@ -18,6 +18,7 @@ export default function MovementsTable({ rows, onVoid }: Props) {
               <TableHead className="sticky top-0 bg-card">Hora</TableHead>
               <TableHead className="sticky top-0 bg-card">Gusto</TableHead>
               <TableHead className="sticky top-0 bg-card">Kg</TableHead>
+              <TableHead className="sticky top-0 bg-card">$/kg</TableHead>
               <TableHead className="sticky top-0 bg-card">Total</TableHead>
               <TableHead className="sticky top-0 bg-card">Código</TableHead>
               <TableHead className="sticky top-0 bg-card">Estado</TableHead>
@@ -31,17 +32,19 @@ export default function MovementsTable({ rows, onVoid }: Props) {
                 <TableCell className="font-mono text-xs">{fmtTime(r.createdAt)}</TableCell>
                 <TableCell>{r.flavorName}</TableCell>
                 <TableCell>{r.weightKg != null ? r.weightKg.toFixed(3) : "—"}</TableCell>
+                <TableCell>{r.pricePerKg != null ? `$${r.pricePerKg}` : "—"}</TableCell>
                 <TableCell>{r.total != null ? `$${r.total}` : "—"}</TableCell>
                 <TableCell className="font-mono text-xs break-all">{r.barcode}</TableCell>
                 <TableCell>{r.status}</TableCell>
                 <TableCell className="text-right">
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="danger"
+                    size="sm"
                     disabled={r.status !== "ok"}
                     onClick={() => onVoid(r.id)}
                   >
-                    Anular
+                    🗑️ Eliminar
                   </Button>
                 </TableCell>
               </TableRow>
@@ -49,7 +52,7 @@ export default function MovementsTable({ rows, onVoid }: Props) {
 
             {rows.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="text-center text-sm text-muted-foreground py-10">
+                <TableCell colSpan={8} className="text-center text-sm text-muted-foreground py-10">
                   Sin registros todavía
                 </TableCell>
               </TableRow>

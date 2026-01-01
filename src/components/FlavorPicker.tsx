@@ -28,16 +28,17 @@ export default function FlavorPicker({ flavors, selected, onSelect }: Props) {
       />
 
       {/* Desktop: botones grandes (derecha) / Mobile: quedan abajo igual con scroll */}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-3">
         {filtered.map(f => (
           <Button
             key={f.id}
             type="button"
-            variant={selected === f.name ? "default" : "secondary"}
-            className="h-11 px-4 rounded-full"
+            variant={selected === f.name ? "success" : "secondary"}
+            size="md"
+            className="rounded-full min-w-[140px]"
             onClick={() => onSelect(f.name)}
           >
-            {f.name}
+            {selected === f.name ? "✓ " : ""}{f.name}
           </Button>
         ))}
       </div>
