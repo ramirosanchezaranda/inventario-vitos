@@ -8,7 +8,8 @@ export type StockItem = {
   totalIn: number;
   totalOut: number;
   lastUpdated: string;
-  averagePricePerKg: number | null;
+  averagePricePerKgIn: number | null;
+  averagePricePerKgOut: number | null;
 };
 
 export type Flavor = {

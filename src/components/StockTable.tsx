@@ -19,10 +19,10 @@ export default function StockTable({ items, onDelete }: Props) {
               <TableHead className="sticky top-0 bg-card">Gusto</TableHead>
               <TableHead className="sticky top-0 bg-card">Entrada</TableHead>
               <TableHead className="sticky top-0 bg-card">Salida</TableHead>
-              <TableHead className="sticky top-0 bg-card">Kg Total</TableHead>
+              <TableHead className="sticky top-0 bg-card">Stock Disponible</TableHead>
               <TableHead className="sticky top-0 bg-card">Potes</TableHead>
-              <TableHead className="sticky top-0 bg-card">$/kg Promedio</TableHead>
-              <TableHead className="sticky top-0 bg-card">Valor Total</TableHead>
+              <TableHead className="sticky top-0 bg-card">$/kg Entrada</TableHead>
+              <TableHead className="sticky top-0 bg-card">$/kg Salida</TableHead>
               <TableHead className="sticky top-0 bg-card">Última Actualización</TableHead>
               <TableHead className="sticky top-0 bg-card">Acciones</TableHead>
             </TableRow>
@@ -30,19 +30,16 @@ export default function StockTable({ items, onDelete }: Props) {
 
           <TableBody>
             {items.map(item => {
-              const total = item.averagePricePerKg != null 
-                ? Math.round(item.totalKg * item.averagePricePerKg)
-                : null;
-              
               // Calcular potes de entrada y salida
               const potesIn = item.totalIn > 0 ? Math.ceil(item.totalIn / KG_PER_POTE) : 0;
               const potesOut = item.totalOut > 0 ? Math.ceil(item.totalOut / KG_PER_POTE) : 0;
-              const potes = potesIn - potesOut; // Diferencia: entrada - salida
+              
+              // Potes disponibles = basado en stock disponible (totalKg)
+              const potesDisponibles = item.totalKg > 0 ? Math.ceil(item.totalKg / KG_PER_POTE) : Math.floor(item.totalKg / KG_PER_POTE);
               
               const potesColor = 
-                potes >= 5 ? "bg-green-600 text-white" :
-                potes >= 2 ? "bg-yellow-500 text-black" :
-                potes < 0 ? "bg-red-600 text-white" :
+                potesDisponibles >= 5 ? "bg-green-600 text-white" :
+                potesDisponibles >= 2 ? "bg-yellow-500 text-black" :
                 "bg-red-600 text-white";
               
               const date = new Date(item.lastUpdated);
@@ -58,16 +55,16 @@ export default function StockTable({ items, onDelete }: Props) {
                   <TableCell className="font-semibold text-red-600">
                     {potesOut} {potesOut === 1 ? "pote" : "potes"} <span className="text-muted-foreground text-sm">({item.totalOut.toFixed(3)} kg)</span>
                   </TableCell>
-                  <TableCell className={item.totalKg < 0 ? "text-red-600 font-semibold" : "font-semibold"}>
+                  <TableCell className={item.totalKg < 0 ? "text-red-600 font-bold" : "font-bold text-lg"}>
                     {item.totalKg.toFixed(3)} kg
                   </TableCell>
                   <TableCell>
                     <span className={`inline-block px-3 py-1 rounded-full font-bold text-sm ${potesColor}`}>
-                      {potes}
+                      {potesDisponibles}
                     </span>
                   </TableCell>
-                  <TableCell>{item.averagePricePerKg != null ? `$${item.averagePricePerKg}` : "—"}</TableCell>
-                  <TableCell className="font-semibold">{total != null ? `$${total}` : "—"}</TableCell>
+                  <TableCell className="text-green-600">{item.averagePricePerKgIn != null ? `$${item.averagePricePerKgIn}` : "—"}</TableCell>
+                  <TableCell className="text-red-600">{item.averagePricePerKgOut != null ? `$${item.averagePricePerKgOut}` : "—"}</TableCell>
                   <TableCell className="font-mono text-xs">{dateStr} {timeStr}</TableCell>
                   <TableCell>
                     {onDelete && (

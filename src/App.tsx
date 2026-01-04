@@ -34,11 +34,44 @@ export default function App() {
     weightKg: number | null;
   } | null>(null);
 
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [exportClientName, setExportClientName] = useState("");
+
   const scanBufferRef = useRef<string>("");
   const lastKeyTsRef = useRef<number>(0);
   const scanLikelyRef = useRef<boolean>(false);
 
   const isMobile = useMemo(() => window.innerWidth < 900, []);
+
+  // Calcular totales generales de stock
+  const stockTotals = useMemo(() => {
+    const KG_PER_POTE = 5;
+    const totalKg = stockItems.reduce((sum, item) => sum + item.totalKg, 0);
+    const totalPotes = totalKg > 0 ? Math.ceil(totalKg / KG_PER_POTE) : Math.floor(totalKg / KG_PER_POTE);
+    
+    // Precio total: suma de (stock disponible * precio promedio de entrada) para cada sabor con stock positivo
+    const totalPriceIn = stockItems.reduce((sum, item) => {
+      if (item.totalKg > 0 && item.averagePricePerKgIn != null) {
+        return sum + (item.totalKg * item.averagePricePerKgIn);
+      }
+      return sum;
+    }, 0);
+    
+    // Precio total de salida: suma de (stock vendido * precio promedio de salida)
+    const totalPriceOut = stockItems.reduce((sum, item) => {
+      if (item.totalOut > 0 && item.averagePricePerKgOut != null) {
+        return sum + (item.totalOut * item.averagePricePerKgOut);
+      }
+      return sum;
+    }, 0);
+    
+    return {
+      totalPotes,
+      totalKg,
+      totalPriceIn: Math.round(totalPriceIn),
+      totalPriceOut: Math.round(totalPriceOut)
+    };
+  }, [stockItems]);
 
   async function refresh() {
     if (flow === "stock") {
@@ -220,27 +253,46 @@ export default function App() {
           console.log("No se detectó PLU en el código de barras");
         }
 
-        // Preview only - leave pending for confirm
-        setTicketBarcode(parsed.barcode);
-        setTicketWeightKg(parsed.weightKg);
-
-        const totalPreview =
-          parsed.weightKg != null && ticketPricePerKg != null
-            ? Math.round(parsed.weightKg * ticketPricePerKg)
-            : null;
-
-        setTicketTotal(totalPreview);
-        setPendingScan({ raw: parsed.raw, barcode: parsed.barcode, weightKg: parsed.weightKg });
-
         const effectiveFlavor = autoFlavorName ?? selectedFlavor;
         if (!effectiveFlavor) {
           setUiState("error");
-          setMessage("Ticket leído. Seleccioná un gusto y tocá Confirmar.");
-          toast("Falta gusto", { description: "Elegí un gusto para confirmar el ticket." });
+          setMessage("Ticket leído. Seleccioná un gusto.");
+          toast("Falta gusto", { description: "Elegí un gusto para el ticket." });
+          // Mostrar preview sin guardar
+          setTicketBarcode(parsed.barcode);
+          setTicketWeightKg(parsed.weightKg);
+          const totalPreview = parsed.weightKg != null && ticketPricePerKg != null
+            ? Math.round(parsed.weightKg * ticketPricePerKg)
+            : null;
+          setTicketTotal(totalPreview);
+          setPendingScan({ raw: parsed.raw, barcode: parsed.barcode, weightKg: parsed.weightKg });
         } else {
-          setUiState("armed");
-          setMessage("Ticket leído. Tocá Confirmar para guardar.");
-          toast("Ticket leído", { description: "Listo para confirmar." });
+          // Auto-confirmar ticket con sabor detectado
+          const currentPricePerKg = flavors.find(f => f.name === effectiveFlavor)?.pricePerKg ?? ticketPricePerKg;
+          const total = parsed.weightKg != null && currentPricePerKg != null
+            ? Math.round(parsed.weightKg * currentPricePerKg)
+            : null;
+
+          const saved = await insertMovement({
+            flow: ticketFlow,
+            flavorName: effectiveFlavor,
+            barcode: parsed.barcode,
+            raw: parsed.raw,
+            weightKg: parsed.weightKg,
+            pricePerKg: currentPricePerKg,
+            total,
+            status: "ok"
+          });
+
+          setTicketBarcode(saved.barcode);
+          setTicketWeightKg(saved.weightKg);
+          setTicketTotal(saved.total);
+          setPendingScan(null);
+          setUiState("saved");
+          setMessage("Guardado automáticamente. Escaneá el próximo ticket.");
+          toast("OK", { description: `${saved.flavorName} - ${saved.weightKg?.toFixed(3)} kg` });
+          
+          await refresh();
         }
         return;
       }
@@ -268,24 +320,38 @@ export default function App() {
   }
 
   async function onExport() {
-    const rows = await exportPdfData();
+    setShowExportModal(true);
+  }
+
+  async function confirmExport() {
+    if (!exportClientName.trim()) {
+      toast("Error", { description: "Ingresá el nombre del cliente/proveedor" });
+      return;
+    }
+
+    const allRows = await exportPdfData();
+    // Filtrar solo el flujo actual (no mezclar entradas y salidas)
+    const rows = allRows.filter(r => r.flow === flow);
+    
     const doc = new jsPDF();
     
+    const flowName = flow === "in" ? "Entradas" : "Salidas";
     doc.setFontSize(16);
-    doc.text("Helado Scan - Movimientos", 14, 15);
+    doc.text(`Helado Scan - ${flowName}`, 14, 15);
     
     doc.setFontSize(10);
     doc.text(`Fecha: ${new Date().toLocaleDateString("es-AR")}`, 14, 22);
+    doc.text(`${flow === "in" ? "Proveedor" : "Cliente"}: ${exportClientName}`, 14, 28);
     
-    let y = 30;
+    let y = 36;
     const lineHeight = 6;
     const pageHeight = doc.internal.pageSize.height;
+    const KG_PER_POTE = 5;
     
     // Header
     doc.setFontSize(9);
     doc.text("Fecha/Hora", 14, y);
-    doc.text("Flujo", 50, y);
-    doc.text("Gusto", 70, y);
+    doc.text("Gusto", 50, y);
     doc.text("Kg", 115, y);
     doc.text("$/kg", 130, y);
     doc.text("Total", 150, y);
@@ -294,8 +360,11 @@ export default function App() {
     y += lineHeight;
     doc.setFontSize(8);
     
+    let totalKg = 0;
+    let totalPrice = 0;
+    
     for (const r of rows) {
-      if (y > pageHeight - 20) {
+      if (y > pageHeight - 30) {
         doc.addPage();
         y = 15;
       }
@@ -305,17 +374,38 @@ export default function App() {
       const timeStr = date.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" });
       
       doc.text(`${dateStr} ${timeStr}`, 14, y);
-      doc.text(r.flow === "in" ? "Entrada" : "Salida", 50, y);
-      doc.text(r.flavorName.substring(0, 20), 70, y);
+      doc.text(r.flavorName.substring(0, 25), 50, y);
       doc.text(r.weightKg != null ? r.weightKg.toFixed(3) : "—", 115, y);
       doc.text(r.pricePerKg != null ? `$${r.pricePerKg}` : "—", 130, y);
       doc.text(r.total != null ? `$${r.total}` : "—", 150, y);
       doc.text(r.status, 170, y);
       
+      if (r.weightKg != null) totalKg += r.weightKg;
+      if (r.total != null) totalPrice += r.total;
+      
       y += lineHeight;
     }
     
-    doc.save(`helado-scan_${new Date().toISOString().slice(0, 10)}.pdf`);
+    // Agregar totales
+    y += 4;
+    doc.setFontSize(10);
+    doc.setFont(undefined, "bold");
+    doc.text("TOTALES:", 14, y);
+    doc.text(`${totalKg.toFixed(3)} kg`, 115, y);
+    
+    // Mostrar potes solo para salidas
+    if (flow === "out") {
+      const totalPotes = totalKg > 0 ? Math.ceil(totalKg / KG_PER_POTE) : 0;
+      doc.text(`(${totalPotes} potes)`, 115, y + 5);
+    }
+    
+    doc.text(`$${totalPrice}`, 150, y);
+    
+    const filename = `${flowName.toLowerCase()}_${exportClientName.replace(/\s+/g, '_')}_${new Date().toISOString().slice(0, 10)}.pdf`;
+    doc.save(filename);
+    setShowExportModal(false);
+    setExportClientName("");
+    toast("PDF exportado", { description: `${flowName} de ${exportClientName}` });
   }
 
   return (
@@ -344,19 +434,21 @@ export default function App() {
               onPriceChange={(v) => void setPriceAndPersist(v)}
               onFlowChange={setTicketFlow}
             />
-            <div className="mt-3 flex flex-wrap items-center gap-3">
-              <Button variant="danger" size="lg" onClick={cancelOp}>
-                ❌ Cancelar (Esc)
-              </Button>
+            {pendingScan && (
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <Button variant="danger" size="lg" onClick={cancelOp}>
+                  Cancelar (Esc)
+                </Button>
 
-              <Button variant="success" size="lg" onClick={confirmTicket} disabled={!pendingScan || !selectedFlavor}>
-                ✅ Confirmar Ticket
-              </Button>
+                <Button variant="success" size="lg" onClick={confirmTicket} disabled={!selectedFlavor}>
+                  Confirmar Ticket
+                </Button>
 
-              <div className="ml-auto text-sm font-medium text-muted-foreground">
-                {pendingScan ? "✓ Ticket listo para confirmar" : "Escaneá un ticket"}
+                <div className="ml-auto text-sm font-medium text-muted-foreground">
+                  Ticket listo para confirmar
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           <div className="rounded-xl border border-border bg-card p-3 w-full">
@@ -381,7 +473,35 @@ export default function App() {
 
             <div className="mt-3">
               {flow === "stock" ? (
-                <StockTable items={stockItems} onDelete={onDeleteStock} />
+                <>
+                  {/* Tabla de resumen general */}
+                  <div className="mb-4 rounded-lg border border-border overflow-hidden bg-gradient-to-r from-blue-50 to-purple-50 dark:from-blue-950 dark:to-purple-950">
+                    <div className="p-4">
+                      <h3 className="font-bold text-lg mb-3 text-foreground">📊 Stock General</h3>
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                        <div className="bg-card rounded-lg border border-border p-4">
+                          <div className="text-sm text-muted-foreground mb-1">Total Potes Disponibles</div>
+                          <div className="text-3xl font-bold text-foreground">{stockTotals.totalPotes}</div>
+                        </div>
+                        <div className="bg-card rounded-lg border border-border p-4">
+                          <div className="text-sm text-muted-foreground mb-1">Peso Total Disponible</div>
+                          <div className="text-3xl font-bold text-foreground">{stockTotals.totalKg.toFixed(1)} kg</div>
+                        </div>
+                        <div className="bg-card rounded-lg border border-border p-4">
+                          <div className="text-sm text-muted-foreground mb-1">Valor Total Stock (Entrada)</div>
+                          <div className="text-3xl font-bold text-green-600">${stockTotals.totalPriceIn.toLocaleString()}</div>
+                        </div>
+                        <div className="bg-card rounded-lg border border-border p-4">
+                          <div className="text-sm text-muted-foreground mb-1">Valor Total Salidas</div>
+                          <div className="text-3xl font-bold text-red-600">${stockTotals.totalPriceOut.toLocaleString()}</div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  
+                  {/* Tabla detallada por sabor */}
+                  <StockTable items={stockItems} onDelete={onDeleteStock} />
+                </>
               ) : (
                 <MovementsTable rows={rows} onVoid={onVoid} />
               )}
@@ -407,6 +527,35 @@ export default function App() {
           </div>
         </div>
       </div>
+
+      {/* Modal de exportación */}
+      {showExportModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onClick={() => setShowExportModal(false)}>
+          <div className="bg-card border border-border rounded-lg p-6 max-w-md w-full mx-4" onClick={(e) => e.stopPropagation()}>
+            <h2 className="text-lg font-semibold mb-4">Exportar PDF</h2>
+            <p className="text-sm text-muted-foreground mb-4">
+              Ingresá el nombre del cliente (para salidas) o proveedor (para entradas)
+            </p>
+            <input
+              type="text"
+              className="w-full px-3 py-2 border border-border rounded-md mb-4 bg-background"
+              placeholder="Ej: Juan Pérez"
+              value={exportClientName}
+              onChange={(e) => setExportClientName(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && confirmExport()}
+              autoFocus
+            />
+            <div className="flex gap-3 justify-end">
+              <Button variant="secondary" onClick={() => setShowExportModal(false)}>
+                Cancelar
+              </Button>
+              <Button variant="success" onClick={confirmExport}>
+                Exportar
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

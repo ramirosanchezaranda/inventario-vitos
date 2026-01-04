@@ -237,21 +237,39 @@ export async function getStock(): Promise<StockItem[]> {
 
   const allFlavors = await listFlavors();
 
-  const stockMap = new Map<string, { totalIn: number; totalOut: number; lastUpdated: string; prices: number[] }>();
+  const stockMap = new Map<string, { 
+    totalIn: number; 
+    totalOut: number; 
+    lastUpdated: string; 
+    pricesIn: number[];
+    pricesOut: number[];
+  }>();
 
   // Inicializar todos los sabores con 0 kg
   for (const flavor of allFlavors) {
-    stockMap.set(flavor.name, { totalIn: 0, totalOut: 0, lastUpdated: new Date().toISOString(), prices: [] });
+    stockMap.set(flavor.name, { 
+      totalIn: 0, 
+      totalOut: 0, 
+      lastUpdated: new Date().toISOString(), 
+      pricesIn: [],
+      pricesOut: []
+    });
   }
 
   // Sumar entradas
   for (const m of (allIn || [])) {
     const move = dbMovementToMovement(m);
     if (move.weightKg == null) continue;
-    const current = stockMap.get(move.flavorName) || { totalIn: 0, totalOut: 0, lastUpdated: move.createdAt, prices: [] };
+    const current = stockMap.get(move.flavorName) || { 
+      totalIn: 0, 
+      totalOut: 0, 
+      lastUpdated: move.createdAt, 
+      pricesIn: [],
+      pricesOut: []
+    };
     current.totalIn += move.weightKg;
     if (move.createdAt > current.lastUpdated) current.lastUpdated = move.createdAt;
-    if (move.pricePerKg != null) current.prices.push(move.pricePerKg);
+    if (move.pricePerKg != null) current.pricesIn.push(move.pricePerKg);
     stockMap.set(move.flavorName, current);
   }
 
@@ -259,27 +277,38 @@ export async function getStock(): Promise<StockItem[]> {
   for (const m of (allOut || [])) {
     const move = dbMovementToMovement(m);
     if (move.weightKg == null) continue;
-    const current = stockMap.get(move.flavorName) || { totalIn: 0, totalOut: 0, lastUpdated: move.createdAt, prices: [] };
+    const current = stockMap.get(move.flavorName) || { 
+      totalIn: 0, 
+      totalOut: 0, 
+      lastUpdated: move.createdAt, 
+      pricesIn: [],
+      pricesOut: []
+    };
     current.totalOut += move.weightKg;
     if (move.createdAt > current.lastUpdated) current.lastUpdated = move.createdAt;
-    if (move.pricePerKg != null) current.prices.push(move.pricePerKg);
+    if (move.pricePerKg != null) current.pricesOut.push(move.pricePerKg);
     stockMap.set(move.flavorName, current);
   }
 
   const result: StockItem[] = [];
   for (const [flavorName, data] of stockMap.entries()) {
-    const avgPrice = data.prices.length > 0 
-      ? Math.round(data.prices.reduce((a, b) => a + b, 0) / data.prices.length)
+    const avgPriceIn = data.pricesIn.length > 0 
+      ? Math.round(data.pricesIn.reduce((a, b) => a + b, 0) / data.pricesIn.length)
+      : null;
+    
+    const avgPriceOut = data.pricesOut.length > 0 
+      ? Math.round(data.pricesOut.reduce((a, b) => a + b, 0) / data.pricesOut.length)
       : null;
     
     result.push({
       id: uid(),
       flavorName,
-      totalKg: data.totalIn + data.totalOut,
+      totalKg: data.totalIn - data.totalOut, // Stock disponible = entrada - salida
       totalIn: data.totalIn,
       totalOut: data.totalOut,
       lastUpdated: data.lastUpdated,
-      averagePricePerKg: avgPrice
+      averagePricePerKgIn: avgPriceIn,
+      averagePricePerKgOut: avgPriceOut
     });
   }
 
