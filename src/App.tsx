@@ -9,7 +9,7 @@ import { Button } from "./components/ui/button";
 import ThemeToggle from "./components/ThemeToggle";
 
 import type { Flavor, Movement, Flow, StockItem } from "./lib/types";
-import { deleteFlavorMovements, exportPdfData, getStock, insertMovement, listFlavors, listMovements, seedFlavorsIfEmpty, setFlavorPricePerKg, voidMovement } from "./lib/idb";
+import { deleteFlavorMovements, exportPdfData, getStock, insertMovement, listFlavors, listMovements, seedFlavorsIfEmpty, setFlavorPricePerKg, voidMovement } from "./lib/db";
 import { parseScan } from "./lib/scan";
 import jsPDF from "jspdf";
 
