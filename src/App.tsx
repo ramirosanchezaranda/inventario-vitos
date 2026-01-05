@@ -15,7 +15,7 @@ import jsPDF from "jspdf";
 
 export default function App() {
   const [flavors, setFlavors] = useState<Flavor[]>([]);
-  const [flow, setFlow] = useState<"in" | "out" | "stock">("out");
+  const [flow, setFlow] = useState<"in" | "out" | "stock">("stock");
   const [ticketFlow, setTicketFlow] = useState<"in" | "out">("out");
   const [rows, setRows] = useState<Movement[]>([]);
   const [stockItems, setStockItems] = useState<StockItem[]>([]);
