@@ -8,7 +8,7 @@ type Props = {
 };
 
 export default function StockTable({ items, onDelete }: Props) {
-  const KG_PER_POTE = 5; // Cada pote tiene 5kg
+  const KG_PER_BALDE = 5; // Cada balde tiene 5kg
 
   return (
     <div className="rounded-lg border border-border overflow-hidden">
@@ -20,7 +20,7 @@ export default function StockTable({ items, onDelete }: Props) {
               <TableHead className="sticky top-0 bg-card">Entrada</TableHead>
               <TableHead className="sticky top-0 bg-card">Salida</TableHead>
               <TableHead className="sticky top-0 bg-card">Stock Disponible</TableHead>
-              <TableHead className="sticky top-0 bg-card">Potes</TableHead>
+              <TableHead className="sticky top-0 bg-card">Baldes</TableHead>
               <TableHead className="sticky top-0 bg-card">$/kg Entrada</TableHead>
               <TableHead className="sticky top-0 bg-card">$/kg Salida</TableHead>
               <TableHead className="sticky top-0 bg-card">Última Actualización</TableHead>
@@ -30,16 +30,16 @@ export default function StockTable({ items, onDelete }: Props) {
 
           <TableBody>
             {items.map(item => {
-              // Calcular potes de entrada y salida
-              const potesIn = item.totalIn > 0 ? Math.ceil(item.totalIn / KG_PER_POTE) : 0;
-              const potesOut = item.totalOut > 0 ? Math.ceil(item.totalOut / KG_PER_POTE) : 0;
+              // Calcular baldes de entrada y salida
+              const baldesIn = item.totalIn > 0 ? Math.ceil(item.totalIn / KG_PER_BALDE) : 0;
+              const baldesOut = item.totalOut > 0 ? Math.ceil(item.totalOut / KG_PER_BALDE) : 0;
               
-              // Potes disponibles = basado en stock disponible (totalKg)
-              const potesDisponibles = item.totalKg > 0 ? Math.ceil(item.totalKg / KG_PER_POTE) : Math.floor(item.totalKg / KG_PER_POTE);
+              // Baldes disponibles = basado en stock disponible (totalKg)
+              const baldesDisponibles = item.totalKg > 0 ? Math.ceil(item.totalKg / KG_PER_BALDE) : Math.floor(item.totalKg / KG_PER_BALDE);
               
-              const potesColor = 
-                potesDisponibles >= 5 ? "bg-green-600 text-white" :
-                potesDisponibles >= 2 ? "bg-yellow-500 text-black" :
+              const baldesColor = 
+                baldesDisponibles >= 5 ? "bg-green-600 text-white" :
+                baldesDisponibles >= 2 ? "bg-yellow-500 text-black" :
                 "bg-red-600 text-white";
               
               const date = new Date(item.lastUpdated);
@@ -50,17 +50,17 @@ export default function StockTable({ items, onDelete }: Props) {
                 <TableRow key={item.id}>
                   <TableCell className="font-medium">{item.flavorName}</TableCell>
                   <TableCell className="font-semibold text-green-600">
-                    {potesIn} {potesIn === 1 ? "pote" : "potes"} <span className="text-muted-foreground text-sm">({item.totalIn.toFixed(3)} kg)</span>
+                    {baldesIn} {baldesIn === 1 ? "balde" : "baldes"} <span className="text-muted-foreground text-sm">({item.totalIn.toFixed(3)} kg)</span>
                   </TableCell>
                   <TableCell className="font-semibold text-red-600">
-                    {potesOut} {potesOut === 1 ? "pote" : "potes"} <span className="text-muted-foreground text-sm">({item.totalOut.toFixed(3)} kg)</span>
+                    {baldesOut} {baldesOut === 1 ? "balde" : "baldes"} <span className="text-muted-foreground text-sm">({item.totalOut.toFixed(3)} kg)</span>
                   </TableCell>
                   <TableCell className={item.totalKg < 0 ? "text-red-600 font-bold" : "font-bold text-lg"}>
                     {item.totalKg.toFixed(3)} kg
                   </TableCell>
                   <TableCell>
-                    <span className={`inline-block px-3 py-1 rounded-full font-bold text-sm ${potesColor}`}>
-                      {potesDisponibles}
+                    <span className={`inline-block px-3 py-1 rounded-full font-bold text-sm ${baldesColor}`}>
+                      {baldesDisponibles}
                     </span>
                   </TableCell>
                   <TableCell className="text-green-600">{item.averagePricePerKgIn != null ? `$${item.averagePricePerKgIn}` : "—"}</TableCell>

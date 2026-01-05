@@ -91,9 +91,9 @@ export default function App() {
 
   // Calcular totales generales de stock
   const stockTotals = useMemo(() => {
-    const KG_PER_POTE = 5;
+    const KG_PER_BALDE = 5;
     const totalKg = stockItems.reduce((sum, item) => sum + item.totalKg, 0);
-    const totalPotes = totalKg > 0 ? Math.ceil(totalKg / KG_PER_POTE) : Math.floor(totalKg / KG_PER_POTE);
+    const totalBaldes = totalKg > 0 ? Math.ceil(totalKg / KG_PER_BALDE) : Math.floor(totalKg / KG_PER_BALDE);
     
     // Precio total: suma de (stock disponible * precio promedio de entrada) para cada sabor con stock positivo
     const totalPriceIn = stockItems.reduce((sum, item) => {
@@ -112,7 +112,7 @@ export default function App() {
     }, 0);
     
     return {
-      totalPotes,
+      totalBaldes,
       totalKg,
       totalPriceIn: Math.round(totalPriceIn),
       totalPriceOut: Math.round(totalPriceOut)
@@ -440,7 +440,7 @@ export default function App() {
     let y = 36;
     const lineHeight = 6;
     const pageHeight = doc.internal.pageSize.height;
-    const KG_PER_POTE = 5;
+    const KG_PER_BALDE = 5;
     
     // Header
     doc.setFontSize(9);
@@ -487,10 +487,10 @@ export default function App() {
     doc.text("TOTALES:", 14, y);
     doc.text(`${totalKg.toFixed(3)} kg`, 115, y);
     
-    // Mostrar potes solo para salidas
+    // Mostrar baldes solo para salidas
     if (flow === "out") {
-      const totalPotes = totalKg > 0 ? Math.ceil(totalKg / KG_PER_POTE) : 0;
-      doc.text(`(${totalPotes} potes)`, 115, y + 5);
+      const totalBaldes = totalKg > 0 ? Math.ceil(totalKg / KG_PER_BALDE) : 0;
+      doc.text(`(${totalBaldes} baldes)`, 115, y + 5);
     }
     
     doc.text(`$${totalPrice}`, 150, y);
@@ -576,8 +576,8 @@ export default function App() {
                       <h3 className="font-bold text-lg mb-3 text-foreground">📊 Stock General</h3>
                       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                         <div className="bg-card rounded-lg border border-border p-4">
-                          <div className="text-sm text-muted-foreground mb-1">Total Potes Disponibles</div>
-                          <div className="text-3xl font-bold text-foreground">{stockTotals.totalPotes}</div>
+                          <div className="text-sm text-muted-foreground mb-1">Total Baldes Disponibles</div>
+                          <div className="text-3xl font-bold text-foreground">{stockTotals.totalBaldes}</div>
                         </div>
                         <div className="bg-card rounded-lg border border-border p-4">
                           <div className="text-sm text-muted-foreground mb-1">Peso Total Disponible</div>
