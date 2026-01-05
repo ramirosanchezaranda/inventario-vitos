@@ -176,19 +176,6 @@ export async function listMovements(flow: Flow, limit: number): Promise<Movement
 }
 
 export async function insertMovement(input: Omit<Movement, "id" | "createdAt">): Promise<Movement> {
-  // Anti doble-scan: verificar si existe un barcode idéntico en los últimos 2 segundos
-  const twoSecondsAgo = new Date(Date.now() - 2000).toISOString();
-  const { data: recent } = await supabase
-    .from('movements')
-    .select('*')
-    .eq('barcode', input.barcode)
-    .gte('created_at', twoSecondsAgo)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .single();
-
-  if (recent) return dbMovementToMovement(recent);
-
   const { data, error } = await supabase
     .from('movements')
     .insert({
