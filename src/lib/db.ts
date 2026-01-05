@@ -236,8 +236,6 @@ export async function getStock(): Promise<StockItem[]> {
     .order('created_at', { ascending: false })
     .limit(10000);
 
-  const allFlavors = await listFlavors();
-
   const stockMap = new Map<string, { 
     totalIn: number; 
     totalOut: number; 
@@ -246,16 +244,7 @@ export async function getStock(): Promise<StockItem[]> {
     pricesOut: number[];
   }>();
 
-  // Inicializar todos los sabores con 0 kg
-  for (const flavor of allFlavors) {
-    stockMap.set(flavor.name, { 
-      totalIn: 0, 
-      totalOut: 0, 
-      lastUpdated: new Date().toISOString(), 
-      pricesIn: [],
-      pricesOut: []
-    });
-  }
+  // NO inicializar todos los sabores, solo los que tienen movimientos
 
   // Sumar entradas
   for (const m of (allIn || [])) {
