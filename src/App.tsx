@@ -34,6 +34,15 @@ export default function App() {
     weightKg: number | null;
   } | null>(null);
 
+  // Calcular total automáticamente cuando cambia peso o precio
+  useEffect(() => {
+    if (ticketWeightKg != null && ticketPricePerKg != null) {
+      setTicketTotal(Math.round(ticketWeightKg * ticketPricePerKg));
+    } else {
+      setTicketTotal(null);
+    }
+  }, [ticketWeightKg, ticketPricePerKg]);
+
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportClientName, setExportClientName] = useState("");
 
@@ -42,6 +51,43 @@ export default function App() {
   const scanLikelyRef = useRef<boolean>(false);
 
   const isMobile = useMemo(() => window.innerWidth < 900, []);
+
+  // Generar código de barras EAN-13 basado en PLU y peso
+  function generateBarcode(plu: string | null, weightKg: number | null): string | null {
+    if (!plu || weightKg == null || weightKg <= 0) return null;
+    
+    // Formato: 2 + PLU(6) + PESO_GRAMOS(5) + dígito_verificador
+    const pluPadded = plu.padStart(6, '0').slice(0, 6);
+    const gramos = Math.round(weightKg * 1000);
+    const pesoStr = String(gramos).padStart(5, '0').slice(0, 5);
+    const first12 = '2' + pluPadded + pesoStr;
+    
+    // Calcular dígito verificador EAN-13
+    let sumOdd = 0;
+    let sumEven = 0;
+    for (let i = 0; i < 12; i++) {
+      const n = Number(first12[i]);
+      if (i % 2 === 0) sumOdd += n;
+      else sumEven += n;
+    }
+    const total = sumOdd + sumEven * 3;
+    const checkDigit = (10 - (total % 10)) % 10;
+    
+    return first12 + checkDigit;
+  }
+
+  // Actualizar código de barras cuando cambia el gusto o el peso
+  useEffect(() => {
+    if (selectedFlavor && ticketWeightKg != null) {
+      const flavor = flavors.find(f => f.name === selectedFlavor);
+      if (flavor?.plu) {
+        const barcode = generateBarcode(flavor.plu, ticketWeightKg);
+        setTicketBarcode(barcode);
+      }
+    } else {
+      setTicketBarcode(null);
+    }
+  }, [selectedFlavor, ticketWeightKg, flavors]);
 
   // Calcular totales generales de stock
   const stockTotals = useMemo(() => {
@@ -104,8 +150,11 @@ export default function App() {
     setSelectedFlavor(name);
     const found = flavors.find(f => f.name === name);
     setTicketPricePerKg(found?.pricePerKg ?? null);
+    // Limpiar peso y barcode al seleccionar nuevo gusto
+    setTicketWeightKg(null);
+    setTicketBarcode(null);
     setUiState("armed");
-    setMessage("Esperando escaneo del ticket…");
+    setMessage("Esperando escaneo del ticket o ingreso manual…");
   }
 
   async function setPriceAndPersist(v: number | null) {
@@ -113,6 +162,51 @@ export default function App() {
     if (!selectedFlavor) return;
     setFlavors(prev => prev.map(f => f.name === selectedFlavor ? { ...f, pricePerKg: v } : f));
     await setFlavorPricePerKg(selectedFlavor, v);
+  }
+
+  async function addManually() {
+    if (!selectedFlavor) {
+      toast("Error", { description: "Seleccioná un gusto primero." });
+      return;
+    }
+    if (ticketWeightKg == null || ticketWeightKg <= 0) {
+      toast("Error", { description: "Ingresá un peso válido." });
+      return;
+    }
+    if (ticketPricePerKg == null || ticketPricePerKg <= 0) {
+      toast("Error", { description: "Ingresá un precio válido." });
+      return;
+    }
+
+    const barcode = ticketBarcode || `MANUAL-${Date.now()}`;
+    const total = Math.round(ticketWeightKg * ticketPricePerKg);
+
+    const saved = await insertMovement({
+      flow: ticketFlow,
+      flavorName: selectedFlavor,
+      barcode,
+      raw: barcode,
+      weightKg: ticketWeightKg,
+      pricePerKg: ticketPricePerKg,
+      total,
+      status: "ok"
+    });
+
+    setUiState("saved");
+    setMessage(`✓ ${ticketFlow === "in" ? "Entrada" : "Salida"} guardada: ${saved.weightKg?.toFixed(3)} kg de ${selectedFlavor}`);
+    setTicketBarcode(barcode);
+    await refresh();
+    toast("Guardado", { description: `${ticketFlow === "in" ? "Entrada" : "Salida"} de ${selectedFlavor} registrada.` });
+
+    // Limpiar para siguiente entrada
+    setTimeout(() => {
+      setSelectedFlavor(null);
+      setTicketPricePerKg(null);
+      setTicketWeightKg(null);
+      setTicketBarcode(null);
+      setUiState("idle");
+      setMessage("Seleccioná un gusto para empezar.");
+    }, 1500);
   }
 
   function resetTicketView() {
@@ -433,6 +527,8 @@ export default function App() {
               flow={ticketFlow}
               onPriceChange={(v) => void setPriceAndPersist(v)}
               onFlowChange={setTicketFlow}
+              onWeightChange={setTicketWeightKg}
+              onManualAdd={addManually}
             />
             {pendingScan && (
               <div className="mt-3 flex flex-wrap items-center gap-3">

@@ -30,6 +30,20 @@ function dbMovementToMovement(db: any): Movement {
 }
 
 export async function seedFlavorsIfEmpty() {
+  // Verificar si ya existen gustos en la base de datos
+  const { data: existing, error } = await supabase
+    .from('flavors')
+    .select('id')
+    .limit(1);
+
+  if (error) throw error;
+  
+  // Si ya hay gustos, no hacer nada
+  if (existing && existing.length > 0) {
+    return;
+  }
+
+  // Solo insertar si la tabla está vacía
   const catalog: Array<{ sortOrder: number; name: string; plu: string; pricePerKg?: number }> = [
     { sortOrder: 1, name: "Dulce de leche", plu: "000000" },
     { sortOrder: 2, name: "Dulce de leche cabsha", plu: "000002", pricePerKg: 9500 },

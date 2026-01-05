@@ -14,6 +14,8 @@ type Props = {
   flow: "in" | "out";
   onPriceChange: (v: number | null) => void;
   onFlowChange: (f: "in" | "out") => void;
+  onWeightChange: (v: number | null) => void;
+  onManualAdd: () => void;
 };
 
 export default function TicketCard(p: Props) {
@@ -55,8 +57,18 @@ export default function TicketCard(p: Props) {
 
           <div className="grid grid-cols-3 gap-3 pt-3">
             <div>
-              <div className="text-sm text-muted-foreground">Peso</div>
-              <div className="text-xl font-medium">{p.weightKg != null ? `${p.weightKg.toFixed(3)} kg` : "—"}</div>
+              <div className="text-sm text-muted-foreground">Peso (kg)</div>
+              <Input
+                inputMode="decimal"
+                placeholder="Ej: 5.250"
+                aria-label="Peso en kg"
+                value={p.weightKg ?? ""}
+                onChange={(e) => {
+                  const val = e.target.value.replace(/[^\d.]/g, "");
+                  const n = parseFloat(val);
+                  p.onWeightChange(Number.isFinite(n) && n > 0 ? n : null);
+                }}
+              />
             </div>
 
             <div>
@@ -80,9 +92,22 @@ export default function TicketCard(p: Props) {
           </div>
 
           <div className="pt-3">
-            <div className="text-sm text-muted-foreground">Código</div>
-            <div className="font-mono text-sm break-all">{p.barcode ?? "—"}</div>
+            <div className="text-sm text-muted-foreground">Código (auto-generado)</div>
+            <div className="font-mono text-sm break-all bg-muted p-2 rounded">{p.barcode ?? "—"}</div>
           </div>
+
+          {p.flavorName && p.weightKg && p.pricePerKg && (
+            <div className="pt-3">
+              <Button
+                variant="success"
+                size="lg"
+                onClick={p.onManualAdd}
+                className="w-full"
+              >
+                Agregar Manualmente
+              </Button>
+            </div>
+          )}
         </div>
 
         {p.message ? (
