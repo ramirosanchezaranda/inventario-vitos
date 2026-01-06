@@ -21,8 +21,8 @@ export default function StockTable({ items, onDelete }: Props) {
               <TableHead className="sticky top-0 bg-card">Salida</TableHead>
               <TableHead className="sticky top-0 bg-card">Stock Disponible</TableHead>
               <TableHead className="sticky top-0 bg-card">Baldes</TableHead>
-              <TableHead className="sticky top-0 bg-card">$/kg Entrada</TableHead>
-              <TableHead className="sticky top-0 bg-card">$/kg Salida</TableHead>
+              <TableHead className="sticky top-0 bg-card">Total $ Entrada</TableHead>
+              <TableHead className="sticky top-0 bg-card">Total $ Salida</TableHead>
               <TableHead className="sticky top-0 bg-card">Última Actualización</TableHead>
               <TableHead className="sticky top-0 bg-card">Acciones</TableHead>
             </TableRow>
@@ -46,6 +46,15 @@ export default function StockTable({ items, onDelete }: Props) {
               const dateStr = date.toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "2-digit" });
               const timeStr = date.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" });
 
+              // Calcular totales
+              const totalPriceIn = item.totalIn > 0 && item.averagePricePerKgIn != null 
+                ? Math.round(item.totalIn * item.averagePricePerKgIn) 
+                : null;
+              
+              const totalPriceOut = item.totalOut > 0 && item.averagePricePerKgOut != null 
+                ? Math.round(item.totalOut * item.averagePricePerKgOut) 
+                : null;
+
               return (
                 <TableRow key={item.id}>
                   <TableCell className="font-medium">{item.flavorName}</TableCell>
@@ -63,8 +72,8 @@ export default function StockTable({ items, onDelete }: Props) {
                       {baldesDisponibles}
                     </span>
                   </TableCell>
-                  <TableCell className="text-green-600">{item.averagePricePerKgIn != null ? `$${item.averagePricePerKgIn}` : "—"}</TableCell>
-                  <TableCell className="text-red-600">{item.averagePricePerKgOut != null ? `$${item.averagePricePerKgOut}` : "—"}</TableCell>
+                  <TableCell className="text-green-600 font-semibold">{totalPriceIn != null ? `$${totalPriceIn.toLocaleString()}` : "—"}</TableCell>
+                  <TableCell className="text-red-600 font-semibold">{totalPriceOut != null ? `$${totalPriceOut.toLocaleString()}` : "—"}</TableCell>
                   <TableCell className="font-mono text-xs">{dateStr} {timeStr}</TableCell>
                   <TableCell>
                     {onDelete && (

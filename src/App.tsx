@@ -3,6 +3,7 @@ import TicketCard from "./components/TicketCard";
 import FlavorPicker from "./components/FlavorPicker";
 import MovementsTable from "./components/MovementsTable";
 import StockTable from "./components/StockTable";
+import MonthlyControl from "./components/MonthlyControl";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
 import { toast } from "./components/ui/sonner";
 import { Button } from "./components/ui/button";
@@ -15,10 +16,11 @@ import jsPDF from "jspdf";
 
 export default function App() {
   const [flavors, setFlavors] = useState<Flavor[]>([]);
-  const [flow, setFlow] = useState<"in" | "out" | "stock">("stock");
+  const [flow, setFlow] = useState<"in" | "out" | "stock" | "monthly">("stock");
   const [ticketFlow, setTicketFlow] = useState<"in" | "out">("out");
   const [rows, setRows] = useState<Movement[]>([]);
   const [stockItems, setStockItems] = useState<StockItem[]>([]);
+  const [allMovements, setAllMovements] = useState<Movement[]>([]);
 
   const [selectedFlavor, setSelectedFlavor] = useState<string | null>(null);
   const [uiState, setUiState] = useState<"idle" | "armed" | "saved" | "error">("idle");
@@ -123,6 +125,11 @@ export default function App() {
     if (flow === "stock") {
       const stock = await getStock();
       setStockItems(stock);
+    } else if (flow === "monthly") {
+      // Cargar todos los movimientos para el control mensual
+      const allIn = await listMovements("in", 10000);
+      const allOut = await listMovements("out", 10000);
+      setAllMovements([...allIn, ...allOut]);
     } else {
       const r = await listMovements(flow, 250);
       setRows(r);
@@ -549,11 +556,12 @@ export default function App() {
 
           <div className="rounded-xl border border-border bg-card p-3 w-full">
             <div className="flex flex-wrap items-center gap-2">
-              <Tabs value={flow} onValueChange={(v) => setFlow(v as "in" | "out" | "stock")}>
+              <Tabs value={flow} onValueChange={(v) => setFlow(v as "in" | "out" | "stock" | "monthly")}>
                 <TabsList>
                   <TabsTrigger value="in">Entrada</TabsTrigger>
                   <TabsTrigger value="out">Salida</TabsTrigger>
                   <TabsTrigger value="stock">Stock</TabsTrigger>
+                  <TabsTrigger value="monthly">Control Mensual</TabsTrigger>
                 </TabsList>
               </Tabs>
 
@@ -598,6 +606,8 @@ export default function App() {
                   {/* Tabla detallada por sabor */}
                   <StockTable items={stockItems} onDelete={onDeleteStock} />
                 </>
+              ) : flow === "monthly" ? (
+                <MonthlyControl movements={allMovements} />
               ) : (
                 <MovementsTable rows={rows} onVoid={onVoid} />
               )}
@@ -652,6 +662,13 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Footer con versión */}
+      <footer className="fixed bottom-0 left-0 right-0 bg-card border-t border-border py-2 px-4">
+        <div className="text-center text-xs text-muted-foreground">
+          Helado Scan v1.0.0
+        </div>
+      </footer>
     </div>
   );
 }
