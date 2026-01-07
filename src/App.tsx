@@ -93,9 +93,9 @@ export default function App() {
 
   // Calcular totales generales de stock
   const stockTotals = useMemo(() => {
-    const KG_PER_BALDE = 5;
     const totalKg = stockItems.reduce((sum, item) => sum + item.totalKg, 0);
-    const totalBaldes = totalKg > 0 ? Math.ceil(totalKg / KG_PER_BALDE) : Math.floor(totalKg / KG_PER_BALDE);
+    // Contar baldes totales: sum de (entrada - salida) para cada sabor
+    const totalBaldes = stockItems.reduce((sum, item) => sum + (item.countIn - item.countOut), 0);
     
     // Precio total: suma de (stock disponible * precio promedio de entrada) para cada sabor con stock positivo
     const totalPriceIn = stockItems.reduce((sum, item) => {
@@ -447,7 +447,6 @@ export default function App() {
     let y = 36;
     const lineHeight = 6;
     const pageHeight = doc.internal.pageSize.height;
-    const KG_PER_BALDE = 5;
     
     // Header
     doc.setFontSize(9);
@@ -494,9 +493,9 @@ export default function App() {
     doc.text("TOTALES:", 14, y);
     doc.text(`${totalKg.toFixed(3)} kg`, 115, y);
     
-    // Mostrar baldes solo para salidas
+    // Mostrar baldes solo para salidas (1 ticket = 1 balde)
     if (flow === "out") {
-      const totalBaldes = totalKg > 0 ? Math.ceil(totalKg / KG_PER_BALDE) : 0;
+      const totalBaldes = rows.length;  // Contar tickets escaneados
       doc.text(`(${totalBaldes} baldes)`, 115, y + 5);
     }
     

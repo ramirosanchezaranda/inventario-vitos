@@ -45,7 +45,7 @@ export async function seedFlavorsIfEmpty() {
 
   // Solo insertar si la tabla está vacía
   const catalog: Array<{ sortOrder: number; name: string; plu: string; pricePerKg?: number }> = [
-    { sortOrder: 1, name: "Dulce de leche", plu: "000000" },
+    { sortOrder: 1, name: "Dulce de leche", plu: "000001" },
     { sortOrder: 2, name: "Dulce de leche cabsha", plu: "000002", pricePerKg: 9500 },
     { sortOrder: 3, name: "Dulce de leche granizado", plu: "000003", pricePerKg: 9500 },
     { sortOrder: 4, name: "Dulce tentación", plu: "000004", pricePerKg: 9500 },
@@ -238,7 +238,9 @@ export async function getStock(): Promise<StockItem[]> {
 
   const stockMap = new Map<string, { 
     totalIn: number; 
-    totalOut: number; 
+    totalOut: number;
+    countIn: number;  // Contador de baldes entrada
+    countOut: number; // Contador de baldes salida
     lastUpdated: string; 
     pricesIn: number[];
     pricesOut: number[];
@@ -246,35 +248,41 @@ export async function getStock(): Promise<StockItem[]> {
 
   // NO inicializar todos los sabores, solo los que tienen movimientos
 
-  // Sumar entradas
+  // Contar entradas (cada escaneo = 1 balde)
   for (const m of (allIn || [])) {
     const move = dbMovementToMovement(m);
     if (move.weightKg == null) continue;
     const current = stockMap.get(move.flavorName) || { 
       totalIn: 0, 
-      totalOut: 0, 
+      totalOut: 0,
+      countIn: 0,
+      countOut: 0,
       lastUpdated: move.createdAt, 
       pricesIn: [],
       pricesOut: []
     };
     current.totalIn += move.weightKg;
+    current.countIn += 1;  // +1 balde por cada escaneo
     if (move.createdAt > current.lastUpdated) current.lastUpdated = move.createdAt;
     if (move.pricePerKg != null) current.pricesIn.push(move.pricePerKg);
     stockMap.set(move.flavorName, current);
   }
 
-  // Sumar salidas
+  // Contar salidas (cada escaneo = 1 balde)
   for (const m of (allOut || [])) {
     const move = dbMovementToMovement(m);
     if (move.weightKg == null) continue;
     const current = stockMap.get(move.flavorName) || { 
       totalIn: 0, 
-      totalOut: 0, 
+      totalOut: 0,
+      countIn: 0,
+      countOut: 0,
       lastUpdated: move.createdAt, 
       pricesIn: [],
       pricesOut: []
     };
     current.totalOut += move.weightKg;
+    current.countOut += 1;  // +1 balde por cada escaneo
     if (move.createdAt > current.lastUpdated) current.lastUpdated = move.createdAt;
     if (move.pricePerKg != null) current.pricesOut.push(move.pricePerKg);
     stockMap.set(move.flavorName, current);
@@ -293,9 +301,11 @@ export async function getStock(): Promise<StockItem[]> {
     result.push({
       id: uid(),
       flavorName,
-      totalKg: data.totalIn - data.totalOut, // Stock disponible = entrada - salida
+      totalKg: data.totalIn - data.totalOut, // Stock disponible en kg
       totalIn: data.totalIn,
       totalOut: data.totalOut,
+      countIn: data.countIn,   // Baldes entrada
+      countOut: data.countOut, // Baldes salida
       lastUpdated: data.lastUpdated,
       averagePricePerKgIn: avgPriceIn,
       averagePricePerKgOut: avgPriceOut

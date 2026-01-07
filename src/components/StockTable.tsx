@@ -8,8 +8,6 @@ type Props = {
 };
 
 export default function StockTable({ items, onDelete }: Props) {
-  const KG_PER_BALDE = 5; // Cada balde tiene 5kg
-
   return (
     <div className="rounded-lg border border-border overflow-hidden">
       <div className="max-h-[calc(100vh-520px)] lg:max-h-[calc(100vh-300px)] overflow-auto">
@@ -30,12 +28,12 @@ export default function StockTable({ items, onDelete }: Props) {
 
           <TableBody>
             {items.map(item => {
-              // Calcular baldes de entrada y salida
-              const baldesIn = item.totalIn > 0 ? Math.ceil(item.totalIn / KG_PER_BALDE) : 0;
-              const baldesOut = item.totalOut > 0 ? Math.ceil(item.totalOut / KG_PER_BALDE) : 0;
+              // Usar contadores de baldes directamente (1 escaneo = 1 balde)
+              const baldesIn = item.countIn;
+              const baldesOut = item.countOut;
               
-              // Baldes disponibles = basado en stock disponible (totalKg)
-              const baldesDisponibles = item.totalKg > 0 ? Math.ceil(item.totalKg / KG_PER_BALDE) : Math.floor(item.totalKg / KG_PER_BALDE);
+              // Baldes disponibles = entrada - salida
+              const baldesDisponibles = baldesIn - baldesOut;
               
               const baldesColor = 
                 baldesDisponibles >= 5 ? "bg-green-600 text-white" :

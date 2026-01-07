@@ -7,6 +7,8 @@ export type StockItem = {
   totalKg: number;
   totalIn: number;
   totalOut: number;
+  countIn: number;  // Cantidad de baldes entrada
+  countOut: number; // Cantidad de baldes salida
   lastUpdated: string;
   averagePricePerKgIn: number | null;
   averagePricePerKgOut: number | null;

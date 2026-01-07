@@ -22,8 +22,6 @@ export default function MonthlyControl({ movements }: Props) {
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [stats, setStats] = useState<MonthlyStats | null>(null);
 
-  const KG_PER_BALDE = 5;
-
   useEffect(() => {
     calculateStats();
   }, [selectedMonth, selectedYear, movements]);
@@ -39,15 +37,17 @@ export default function MonthlyControl({ movements }: Props) {
 
     const totalKgIn = inMovements.reduce((sum, m) => sum + (m.weightKg || 0), 0);
     const totalKgOut = outMovements.reduce((sum, m) => sum + (m.weightKg || 0), 0);
-    const totalBaldesIn = Math.ceil(totalKgIn / KG_PER_BALDE);
-    const totalBaldesOut = Math.ceil(totalKgOut / KG_PER_BALDE);
+    // Contar movimientos = baldes (1 escaneo = 1 balde)
+    const totalBaldesIn = inMovements.length;
+    const totalBaldesOut = outMovements.length;
 
     const totalRevenue = outMovements.reduce((sum, m) => sum + (m.total || 0), 0);
 
     // Top sabores vendidos
-    const flavorMap = new Map<string, { kg: number; revenue: number }>();
+    const flavorMap = new Map<string, { count: number; kg: number; revenue: number }>();
     outMovements.forEach(m => {
-      const current = flavorMap.get(m.flavorName) || { kg: 0, revenue: 0 };
+      const current = flavorMap.get(m.flavorName) || { count: 0, kg: 0, revenue: 0 };
+      current.count += 1;  // Contar baldes
       current.kg += m.weightKg || 0;
       current.revenue += m.total || 0;
       flavorMap.set(m.flavorName, current);
@@ -57,10 +57,10 @@ export default function MonthlyControl({ movements }: Props) {
       .map(([name, data]) => ({
         name,
         kg: data.kg,
-        baldes: Math.ceil(data.kg / KG_PER_BALDE),
+        baldes: data.count,  // Usar contador directo
         revenue: data.revenue
       }))
-      .sort((a, b) => b.kg - a.kg)
+      .sort((a, b) => b.baldes - a.baldes)  // Ordenar por baldes
       .slice(0, 5);
 
     // Datos diarios
