@@ -336,19 +336,15 @@ export default function App() {
         let autoFlavorName: string | null = null;
         if (parsed.plu) {
           console.log("PLU detectado:", parsed.plu);
-          const targetNum = Number(parsed.plu);
-          console.log("PLU como número:", targetNum);
-          // PLU 1 = genérico (no auto-selecciona). PLU 0 y 2-62 = auto-seleccionan
-          if ((targetNum === 0 || (targetNum >= 2 && targetNum <= 62))) {
-            const match = flavors.find(f => f.plu != null && Number(f.plu) === targetNum);
-            console.log("Match encontrado:", match);
-            if (match) {
-              autoFlavorName = match.name;
-              setSelectedFlavor(match.name);
-              setTicketPricePerKg(match.pricePerKg ?? null);
-            }
+          // Comparar PLU como strings para preservar ceros a la izquierda
+          const match = flavors.find(f => f.plu != null && f.plu === parsed.plu);
+          console.log("Match encontrado:", match);
+          if (match) {
+            autoFlavorName = match.name;
+            setSelectedFlavor(match.name);
+            setTicketPricePerKg(match.pricePerKg ?? null);
           } else {
-            console.log("PLU fuera de rango o es genérico (1)");
+            console.log("No se encontró gusto con PLU:", parsed.plu);
           }
         } else {
           console.log("No se detectó PLU en el código de barras");

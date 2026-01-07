@@ -61,7 +61,7 @@ async function withStore<T>(storeName: string, mode: IDBTransactionMode, fn: (st
 export async function seedFlavorsIfEmpty() {
   // Siempre intentamos asegurar el catálogo (si ya existe, solo completa PLU/orden).
   const catalog: Array<{ sortOrder: number; name: string; plu: string; pricePerKg?: number }> = [
-    { sortOrder: 1, name: "Dulce de leche", plu: "000000" },
+    { sortOrder: 1, name: "Dulce de leche", plu: "000001", pricePerKg: 9500 },
     { sortOrder: 2, name: "Dulce de leche cabsha", plu: "000002", pricePerKg: 9500 },
     { sortOrder: 3, name: "Dulce de leche granizado", plu: "000003", pricePerKg: 9500 },
     { sortOrder: 4, name: "Dulce tentación", plu: "000004", pricePerKg: 9500 },

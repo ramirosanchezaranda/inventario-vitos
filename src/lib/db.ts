@@ -38,14 +38,9 @@ export async function seedFlavorsIfEmpty() {
 
   if (error) throw error;
   
-  // Si ya hay gustos, no hacer nada
-  if (existing && existing.length > 0) {
-    return;
-  }
-
-  // Solo insertar si la tabla está vacía
+  // SIEMPRE actualizar el catálogo para asegurar PLUs correctos
   const catalog: Array<{ sortOrder: number; name: string; plu: string; pricePerKg?: number }> = [
-    { sortOrder: 1, name: "Dulce de leche", plu: "000001" },
+    { sortOrder: 1, name: "Dulce de leche", plu: "000001", pricePerKg: 9500 },
     { sortOrder: 2, name: "Dulce de leche cabsha", plu: "000002", pricePerKg: 9500 },
     { sortOrder: 3, name: "Dulce de leche granizado", plu: "000003", pricePerKg: 9500 },
     { sortOrder: 4, name: "Dulce tentación", plu: "000004", pricePerKg: 9500 },
