@@ -1,4 +1,4 @@
-import type { Flavor, Movement, Flow, StockItem } from "./types";
+import type { Flavor, Movement, Flow, StockItem, Client, ClientMovement } from "./types";
 import { uid } from "./utils";
 import { supabase } from "./supabase";
 
@@ -17,6 +17,31 @@ function dbFlavorToFlavor(db: any): Flavor {
 function dbMovementToMovement(db: any): Movement {
   return {
     id: db.id,
+    createdAt: db.created_at,
+    flow: db.flow as Flow,
+    flavorName: db.flavor_name,
+    barcode: db.barcode,
+    raw: db.raw,
+    weightKg: db.weight_kg ? parseFloat(db.weight_kg) : null,
+    pricePerKg: db.price_per_kg,
+    total: db.total,
+    status: db.status
+  };
+}
+
+function dbClientToClient(db: any): Client {
+  return {
+    id: db.id,
+    name: db.name,
+    createdAt: db.created_at,
+    updatedAt: db.updated_at
+  };
+}
+
+function dbClientMovementToClientMovement(db: any): ClientMovement {
+  return {
+    id: db.id,
+    clientId: db.client_id,
     createdAt: db.created_at,
     flow: db.flow as Flow,
     flavorName: db.flavor_name,
@@ -355,4 +380,178 @@ function csv(v: unknown) {
   const s = String(v ?? "");
   if (/[,"\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
   return s;
+}
+// ==================== FUNCIONES PARA CLIENTES ====================
+
+export async function listClients(): Promise<Client[]> {
+  const { data, error } = await supabase
+    .from('clients')
+    .select('*')
+    .order('name', { ascending: true });
+
+  if (error) throw error;
+  return (data || []).map(dbClientToClient);
+}
+
+export async function createClient(name: string): Promise<Client> {
+  const { data, error } = await supabase
+    .from('clients')
+    .insert({ name })
+    .select()
+    .single();
+
+  if (error) throw error;
+  return dbClientToClient(data);
+}
+
+export async function updateClientName(clientId: string, name: string): Promise<Client> {
+  const { data, error } = await supabase
+    .from('clients')
+    .update({ name, updated_at: new Date().toISOString() })
+    .eq('id', clientId)
+    .select()
+    .single();
+
+  if (error) throw error;
+  return dbClientToClient(data);
+}
+
+export async function deleteClient(clientId: string): Promise<void> {
+  const { error } = await supabase
+    .from('clients')
+    .delete()
+    .eq('id', clientId);
+
+  if (error) throw error;
+}
+
+export async function listClientMovements(clientId: string, limit: number = 250): Promise<ClientMovement[]> {
+  const { data, error } = await supabase
+    .from('client_movements')
+    .select('*')
+    .eq('client_id', clientId)
+    .order('created_at', { ascending: false })
+    .limit(limit);
+
+  if (error) throw error;
+  return (data || []).map(dbClientMovementToClientMovement);
+}
+
+export async function insertClientMovement(clientId: string, input: Omit<Movement, "id" | "createdAt">): Promise<ClientMovement> {
+  const { data, error } = await supabase
+    .from('client_movements')
+    .insert({
+      client_id: clientId,
+      flow: input.flow,
+      flavor_name: input.flavorName,
+      barcode: input.barcode,
+      raw: input.raw,
+      weight_kg: input.weightKg,
+      price_per_kg: input.pricePerKg,
+      total: input.total,
+      status: input.status
+    })
+    .select()
+    .single();
+
+  if (error) throw error;
+  return dbClientMovementToClientMovement(data);
+}
+
+export async function voidClientMovement(movementId: string): Promise<void> {
+  const { error } = await supabase
+    .from('client_movements')
+    .delete()
+    .eq('id', movementId);
+
+  if (error) throw error;
+}
+
+export async function listAllClientMovements(limit: number = 1000): Promise<ClientMovement[]> {
+  const { data, error } = await supabase
+    .from('client_movements')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+
+  if (error) throw error;
+  return (data || []).map(dbClientMovementToClientMovement);
+}
+
+export async function deleteClientFlavorMovements(clientId: string, flavorName: string): Promise<number> {
+  const { data, error } = await supabase
+    .from('client_movements')
+    .delete()
+    .eq('client_id', clientId)
+    .eq('flavor_name', flavorName)
+    .select('*', { count: 'exact' });
+
+  if (error) throw error;
+  return data?.length || 0;
+}
+
+export async function getClientStockData(clientId: string): Promise<StockItem[]> {
+  const { data: allOut } = await supabase
+    .from('client_movements')
+    .select('*')
+    .eq('client_id', clientId)
+    .eq('flow', 'out')
+    .order('created_at', { ascending: false })
+    .limit(10000);
+
+  const stockMap = new Map<string, {
+    totalOut: number;
+    countOut: number;
+    lastUpdated: string;
+    pricesOut: number[];
+  }>();
+
+  for (const m of (allOut || [])) {
+    const move = dbClientMovementToClientMovement(m);
+    if (move.weightKg == null) continue;
+    const current = stockMap.get(move.flavorName) || {
+      totalOut: 0,
+      countOut: 0,
+      lastUpdated: move.createdAt,
+      pricesOut: []
+    };
+    current.totalOut += move.weightKg;
+    current.countOut += 1;
+    if (move.createdAt > current.lastUpdated) current.lastUpdated = move.createdAt;
+    if (move.pricePerKg != null) current.pricesOut.push(move.pricePerKg);
+    stockMap.set(move.flavorName, current);
+  }
+
+  const result: StockItem[] = [];
+  for (const [flavorName, data] of stockMap.entries()) {
+    const avgPriceOut = data.pricesOut.length > 0
+      ? Math.round(data.pricesOut.reduce((a, b) => a + b, 0) / data.pricesOut.length)
+      : null;
+
+    result.push({
+      id: uid(),
+      flavorName,
+      totalKg: data.totalOut,
+      totalIn: 0,
+      totalOut: data.totalOut,
+      countIn: 0,
+      countOut: data.countOut,
+      lastUpdated: data.lastUpdated,
+      averagePricePerKgIn: null,
+      averagePricePerKgOut: avgPriceOut
+    });
+  }
+
+  return result.sort((a, b) => b.totalKg - a.totalKg);
+}
+
+export async function getClientPdfData(clientId: string): Promise<ClientMovement[]> {
+  const { data: out } = await supabase
+    .from('client_movements')
+    .select('*')
+    .eq('client_id', clientId)
+    .order('created_at', { ascending: true })
+    .limit(2000);
+
+  return (out || []).map(dbClientMovementToClientMovement);
 }

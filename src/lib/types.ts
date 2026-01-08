@@ -35,3 +35,14 @@ export type Movement = {
   total: number | null;
   status: Status;
 };
+
+export type Client = {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ClientMovement = Movement & {
+  clientId: string;
+};

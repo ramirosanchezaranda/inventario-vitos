@@ -4,13 +4,15 @@ import FlavorPicker from "./components/FlavorPicker";
 import MovementsTable from "./components/MovementsTable";
 import StockTable from "./components/StockTable";
 import MonthlyControl from "./components/MonthlyControl";
+import OutflowWithClients from "./components/OutflowWithClients";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
 import { toast } from "./components/ui/sonner";
 import { Button } from "./components/ui/button";
 import ThemeToggle from "./components/ThemeToggle";
+import { Alert, AlertDescription, AlertTitle } from "./components/ui/alert";
 
-import type { Flavor, Movement, Flow, StockItem } from "./lib/types";
-import { deleteFlavorMovements, exportPdfData, getStock, insertMovement, listFlavors, listMovements, seedFlavorsIfEmpty, setFlavorPricePerKg, voidMovement } from "./lib/db";
+import type { Flavor, Movement, Flow, StockItem, Client, ClientMovement } from "./lib/types";
+import { deleteFlavorMovements, exportPdfData, getStock, insertMovement, listFlavors, listMovements, seedFlavorsIfEmpty, setFlavorPricePerKg, voidMovement, insertClientMovement, voidClientMovement, listClients, listAllClientMovements } from "./lib/db";
 import { parseScan } from "./lib/scan";
 import jsPDF from "jspdf";
 
@@ -21,6 +23,8 @@ export default function App() {
   const [rows, setRows] = useState<Movement[]>([]);
   const [stockItems, setStockItems] = useState<StockItem[]>([]);
   const [allMovements, setAllMovements] = useState<Movement[]>([]);
+  const [clients, setClients] = useState<Client[]>([]);
+  const [allClientMovements, setAllClientMovements] = useState<ClientMovement[]>([]);
 
   const [selectedFlavor, setSelectedFlavor] = useState<string | null>(null);
   const [uiState, setUiState] = useState<"idle" | "armed" | "saved" | "error">("idle");
@@ -35,6 +39,10 @@ export default function App() {
     barcode: string;
     weightKg: number | null;
   } | null>(null);
+
+  // Cliente seleccionado para ventas
+  const [selectedOutflowClient, setSelectedOutflowClient] = useState<Client | null>(null);
+  const [showClientAlert, setShowClientAlert] = useState(false);
 
   // Calcular total automáticamente cuando cambia peso o precio
   useEffect(() => {
@@ -130,6 +138,11 @@ export default function App() {
       const allIn = await listMovements("in", 10000);
       const allOut = await listMovements("out", 10000);
       setAllMovements([...allIn, ...allOut]);
+      // Cargar datos de clientes
+      const clientsList = await listClients();
+      setClients(clientsList);
+      const clientMovs = await listAllClientMovements();
+      setAllClientMovements(clientMovs);
     } else {
       const r = await listMovements(flow, 250);
       setRows(r);
@@ -153,7 +166,22 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flow]);
 
+  // Ocultar alert cuando se selecciona un cliente
+  useEffect(() => {
+    if (selectedOutflowClient) {
+      setShowClientAlert(false);
+    }
+  }, [selectedOutflowClient]);
+
   function selectFlavor(name: string) {
+    // Validar que hay cliente seleccionado si es salida
+    if (flow === "out" && !selectedOutflowClient) {
+      setShowClientAlert(true);
+      toast("Cliente requerido", { description: "Seleccioná o creá un cliente antes de registrar una salida." });
+      return;
+    }
+    
+    setShowClientAlert(false);
     setSelectedFlavor(name);
     const found = flavors.find(f => f.name === name);
     setTicketPricePerKg(found?.pricePerKg ?? null);
@@ -188,16 +216,32 @@ export default function App() {
     const barcode = ticketBarcode || `MANUAL-${Date.now()}`;
     const total = Math.round(ticketWeightKg * ticketPricePerKg);
 
-    const saved = await insertMovement({
-      flow: ticketFlow,
-      flavorName: selectedFlavor,
-      barcode,
-      raw: barcode,
-      weightKg: ticketWeightKg,
-      pricePerKg: ticketPricePerKg,
-      total,
-      status: "ok"
-    });
+    let saved;
+
+    // Si hay cliente seleccionado en salida, guardar en client_movements
+    if (flow === "out" && selectedOutflowClient) {
+      saved = await insertClientMovement(selectedOutflowClient.id, {
+        flow: ticketFlow,
+        flavorName: selectedFlavor,
+        barcode,
+        raw: barcode,
+        weightKg: ticketWeightKg,
+        pricePerKg: ticketPricePerKg,
+        total,
+        status: "ok"
+      });
+    } else {
+      saved = await insertMovement({
+        flow: ticketFlow,
+        flavorName: selectedFlavor,
+        barcode,
+        raw: barcode,
+        weightKg: ticketWeightKg,
+        pricePerKg: ticketPricePerKg,
+        total,
+        status: "ok"
+      });
+    }
 
     setUiState("saved");
     setMessage(`✓ ${ticketFlow === "in" ? "Entrada" : "Salida"} guardada: ${saved.weightKg?.toFixed(3)} kg de ${selectedFlavor}`);
@@ -248,16 +292,32 @@ export default function App() {
         ? Math.round(pendingScan.weightKg * ticketPricePerKg)
         : null;
 
-    const saved = await insertMovement({
-      flow: ticketFlow,
-      flavorName: selectedFlavor,
-      barcode: pendingScan.barcode,
-      raw: pendingScan.raw,
-      weightKg: pendingScan.weightKg,
-      pricePerKg: ticketPricePerKg,
-      total,
-      status: "ok"
-    });
+    let saved;
+
+    // Si hay cliente seleccionado en salida, guardar en client_movements
+    if (flow === "out" && selectedOutflowClient) {
+      saved = await insertClientMovement(selectedOutflowClient.id, {
+        flow: ticketFlow,
+        flavorName: selectedFlavor,
+        barcode: pendingScan.barcode,
+        raw: pendingScan.raw,
+        weightKg: pendingScan.weightKg,
+        pricePerKg: ticketPricePerKg,
+        total,
+        status: "ok"
+      });
+    } else {
+      saved = await insertMovement({
+        flow: ticketFlow,
+        flavorName: selectedFlavor,
+        barcode: pendingScan.barcode,
+        raw: pendingScan.raw,
+        weightKg: pendingScan.weightKg,
+        pricePerKg: ticketPricePerKg,
+        total,
+        status: "ok"
+      });
+    }
 
     setTicketBarcode(saved.barcode);
     setTicketWeightKg(saved.weightKg);
@@ -404,8 +464,12 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedFlavor, flow, ticketPricePerKg, flavors]);
 
-  async function onVoid(id: string) {
-    await voidMovement(id);
+  async function onVoid(id: string, fromClientMovements: boolean = false) {
+    if (fromClientMovements) {
+      await voidClientMovement(id);
+    } else {
+      await voidMovement(id);
+    }
     await refresh();
     toast("Anulado", { description: "Registro marcado como void." });
   }
@@ -563,7 +627,7 @@ export default function App() {
               <div className="ml-auto flex items-center gap-2">
                 {flow === "out" && (
                   <Button variant="warning" size="md" onClick={onExport}>
-                    📄 Exportar PDF
+                    📄 Exportar PDF (Todas)
                   </Button>
                 )}
                 <div className="hidden lg:block text-xs text-muted-foreground">
@@ -604,7 +668,9 @@ export default function App() {
                   <StockTable items={stockItems} onDelete={onDeleteStock} />
                 </>
               ) : flow === "monthly" ? (
-                <MonthlyControl movements={allMovements} />
+                <MonthlyControl movements={allMovements} clients={clients} clientMovements={allClientMovements} />
+              ) : flow === "out" ? (
+                <OutflowWithClients rows={rows} onVoid={onVoid} selectedClient={selectedOutflowClient} onClientSelect={setSelectedOutflowClient} />
               ) : (
                 <MovementsTable rows={rows} onVoid={onVoid} />
               )}
@@ -622,6 +688,16 @@ export default function App() {
         <div className="lg:sticky lg:top-4">
           <div className="rounded-xl border border-border bg-card p-3 h-[calc(100vh-2rem)] overflow-hidden">
             <div className="font-medium mb-2">Gustos</div>
+
+            {/* Alerta si es salida y no hay cliente */}
+            {flow === "out" && !selectedOutflowClient && showClientAlert && (
+              <Alert variant="destructive" className="mb-3">
+                <AlertTitle>⚠️ Cliente requerido</AlertTitle>
+                <AlertDescription>
+                  Debés seleccionar o crear un cliente antes de registrar una salida.
+                </AlertDescription>
+              </Alert>
+            )}
 
             {/* scroll SOLO dentro del sidebar */}
             <div className="h-[calc(100%-2.5rem)] overflow-auto pr-1">
