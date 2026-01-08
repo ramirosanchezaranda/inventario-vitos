@@ -561,9 +561,11 @@ export default function App() {
               </Tabs>
 
               <div className="ml-auto flex items-center gap-2">
-                <Button variant="warning" size="md" onClick={onExport}>
-                  📄 Exportar PDF
-                </Button>
+                {flow === "out" && (
+                  <Button variant="warning" size="md" onClick={onExport}>
+                    📄 Exportar PDF
+                  </Button>
+                )}
                 <div className="hidden lg:block text-xs text-muted-foreground">
                   Atajos: Esc cancelar · / buscar gusto
                 </div>
