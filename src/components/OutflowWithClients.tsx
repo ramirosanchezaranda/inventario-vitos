@@ -478,7 +478,7 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
                 ))}
                 {selectedClient && (
                   <button
-                    className="px-3 py-2 rounded border text-sm bg-secondary text-secondary-foreground border-border hover:bg-accent cursor-pointer"
+                    className="px-3 py-2 rounded border text-sm bg-red-800 text-white border-red-900 hover:bg-red-900 cursor-pointer"
                     onClick={() => {
                       setSelectedClient(null);
                       setClientMovements([]);
