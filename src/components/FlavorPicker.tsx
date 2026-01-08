@@ -19,23 +19,24 @@ export default function FlavorPicker({ flavors, selected, onSelect }: Props) {
   }, [q, flavors]);
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2">
       <Input
         placeholder="Buscar gusto… ( / )"
         value={q}
         onChange={(e) => setQ(e.target.value)}
         aria-label="Buscar gusto"
+        className="h-8 text-sm"
       />
 
-      {/* Desktop: botones grandes (derecha) / Mobile: quedan abajo igual con scroll */}
-      <div className="flex flex-wrap gap-3">
+      {/* Botones más compactos */}
+      <div className="flex flex-wrap gap-1.5">
         {filtered.map(f => (
           <Button
             key={f.id}
             type="button"
             variant={selected === f.name ? "success" : "secondary"}
-            size="md"
-            className="rounded-full min-w-[140px]"
+            size="sm"
+            className="h-7 px-2.5 text-xs min-w-[90px]"
             onClick={() => onSelect(f.name)}
           >
             {selected === f.name ? "✓ " : ""}{f.name}
@@ -43,8 +44,8 @@ export default function FlavorPicker({ flavors, selected, onSelect }: Props) {
         ))}
       </div>
 
-      <div className="text-xs text-muted-foreground">
-        Tip: elegí gusto y escaneá. No dejes el cursor dentro del input de precio cuando escanees.
+      <div className="text-[10px] text-muted-foreground leading-tight">
+        Tip: elegí gusto y escaneá.
       </div>
     </div>
   );

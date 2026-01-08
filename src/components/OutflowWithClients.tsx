@@ -26,9 +26,10 @@ type Props = {
   onVoid: (id: string, fromClientMovements?: boolean) => void;
   selectedClient?: Client | null;
   onClientSelect?: (client: Client | null) => void;
+  allClientMovements?: ClientMovement[];
 };
 
-export default function OutflowWithClients({ rows, onVoid, selectedClient: propSelectedClient, onClientSelect }: Props) {
+export default function OutflowWithClients({ rows, onVoid, selectedClient: propSelectedClient, onClientSelect, allClientMovements = [] }: Props) {
   const [clients, setClients] = useState<Client[]>([]);
   const [newClientName, setNewClientName] = useState("");
   const [selectedClient, setSelectedClient] = useState<Client | null>(propSelectedClient || null);
@@ -181,7 +182,7 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
   }
 
   async function handleExportAllOutflows() {
-    if (rows.length === 0) {
+    if (allClientMovements.length === 0) {
       toast("No hay salidas para exportar");
       return;
     }
@@ -197,15 +198,15 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
 
       // Encabezado
       pdf.setFontSize(16);
-      pdf.text("Todas las Salidas", margin, margin + 5);
+      pdf.text("Total de Salidas (Todos los Clientes)", margin, margin + 5);
 
       pdf.setFontSize(10);
       pdf.text(`Generado: ${new Date().toLocaleString()}`, pageWidth - margin - 50, margin + 5);
 
       // Tabla
       pdf.setFontSize(9);
-      const columns = ["Hora", "Gusto", "Kg", "$/kg", "Total", "Código"];
-      const colWidths = [20, 60, 15, 15, 15, 40];
+      const columns = ["Hora", "Cliente", "Gusto", "Kg", "$/kg", "Total"];
+      const colWidths = [25, 50, 55, 18, 18, 20];
       let startX = margin;
 
       // Encabezados de tabla
@@ -218,12 +219,23 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
       pdf.setFont("helvetica", "normal");
 
       // Calcular totales
-      const totalBaldes = rows.length;
-      const totalKg = rows.reduce((sum, m) => sum + (m.weightKg || 0), 0);
-      const totalVenta = rows.reduce((sum, m) => sum + (m.total || 0), 0);
+      const totalBaldes = allClientMovements.length;
+      const totalKg = allClientMovements.reduce((sum, m) => sum + (m.weightKg || 0), 0);
+      const totalVenta = allClientMovements.reduce((sum, m) => sum + (m.total || 0), 0);
+
+      // Ordenar por fecha descendente
+      const sortedMovements = [...allClientMovements].sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+
+      // Obtener nombres de clientes
+      const clientNames = new Map<string, string>();
+      for (const c of clients) {
+        clientNames.set(c.id, c.name);
+      }
 
       // Datos
-      for (const m of rows) {
+      for (const m of sortedMovements) {
         if (y + lineHeight > pageHeight - margin - 30) {
           pdf.addPage();
           y = margin;
@@ -240,15 +252,15 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
         startX = margin;
         pdf.text(fmtTime(m.createdAt), startX, y);
         startX += colWidths[0]!;
-        pdf.text(m.flavorName.substring(0, 18), startX, y);
+        pdf.text((clientNames.get(m.clientId) || "—").substring(0, 20), startX, y);
         startX += colWidths[1]!;
-        pdf.text(m.weightKg?.toFixed(3) || "—", startX, y);
+        pdf.text(m.flavorName.substring(0, 20), startX, y);
         startX += colWidths[2]!;
-        pdf.text(m.pricePerKg ? `$${m.pricePerKg}` : "—", startX, y);
+        pdf.text(m.weightKg?.toFixed(3) || "—", startX, y);
         startX += colWidths[3]!;
-        pdf.text(m.total ? `$${m.total}` : "—", startX, y);
+        pdf.text(m.pricePerKg ? `$${m.pricePerKg}` : "—", startX, y);
         startX += colWidths[4]!;
-        pdf.text(m.barcode.substring(0, 15), startX, y);
+        pdf.text(m.total ? `$${m.total}` : "—", startX, y);
 
         y += lineHeight;
       }
@@ -268,7 +280,7 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
       y += lineHeight;
       pdf.text(`Total $: $${totalVenta.toLocaleString()}`, margin, y);
 
-      pdf.save(`todas_las_salidas_${new Date().toISOString().split('T')[0]}.pdf`);
+      pdf.save(`total_salidas_${new Date().toISOString().split('T')[0]}.pdf`);
       toast("PDF exportado");
     } catch (e) {
       toast("Error al exportar PDF");
@@ -669,18 +681,90 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
         <>
           {/* Vista de todas las salidas cuando no hay cliente seleccionado */}
           <div className="flex items-center justify-between mb-3">
-            <h2 className="text-lg font-bold">Todas las Salidas</h2>
+            <h2 className="text-lg font-bold">Total de Salidas</h2>
             <Button
               onClick={handleExportAllOutflows}
-              disabled={isLoading || rows.length === 0}
+              disabled={isLoading || allClientMovements.length === 0}
               className="bg-green-600 hover:bg-green-700"
               size="sm"
             >
               📄 Exportar PDF
             </Button>
           </div>
-          <div className="flex-1 min-h-0">
-            <MovementsTable rows={rows} onVoid={onVoid} />
+
+          {/* Resumen de totales */}
+          <Card className="p-4 bg-accent mb-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <div className="text-sm text-muted-foreground mb-1">Total Baldes</div>
+                <div className="text-2xl font-bold">{allClientMovements.length}</div>
+              </div>
+              <div>
+                <div className="text-sm text-muted-foreground mb-1">Total Kg</div>
+                <div className="text-2xl font-bold">
+                  {allClientMovements.reduce((sum, m) => sum + (m.weightKg || 0), 0).toFixed(1)} kg
+                </div>
+              </div>
+              <div>
+                <div className="text-sm text-muted-foreground mb-1">Total Ventas</div>
+                <div className="text-2xl font-bold text-green-600">
+                  ${allClientMovements.reduce((sum, m) => sum + (m.total || 0), 0).toLocaleString()}
+                </div>
+              </div>
+            </div>
+          </Card>
+
+          <div className="flex-1 min-h-0 overflow-auto border rounded-md">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Hora</TableHead>
+                  <TableHead>Cliente</TableHead>
+                  <TableHead>Gusto</TableHead>
+                  <TableHead>Kg</TableHead>
+                  <TableHead>$/kg</TableHead>
+                  <TableHead>Total</TableHead>
+                  <TableHead className="w-16">Acciones</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {allClientMovements.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={7} className="text-center text-muted-foreground">
+                      Sin registros todavía
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  [...allClientMovements]
+                    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+                    .map((m) => {
+                      const clientName = clients.find(c => c.id === m.clientId)?.name || "—";
+                      return (
+                        <TableRow key={m.id} className={m.status === "voided" ? "opacity-50 line-through" : ""}>
+                          <TableCell className="text-xs">{fmtTime(m.createdAt)}</TableCell>
+                          <TableCell className="text-xs font-medium">{clientName}</TableCell>
+                          <TableCell className="text-xs">{m.flavorName}</TableCell>
+                          <TableCell className="text-xs">{m.weightKg?.toFixed(3) || "—"}</TableCell>
+                          <TableCell className="text-xs">{m.pricePerKg ? `$${m.pricePerKg}` : "—"}</TableCell>
+                          <TableCell className="text-xs font-medium">{m.total ? `$${m.total}` : "—"}</TableCell>
+                          <TableCell>
+                            {m.status !== "voided" && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-6 w-6 p-0 text-red-500 hover:text-red-700"
+                                onClick={() => onVoid(m.id, true)}
+                              >
+                                ✕
+                              </Button>
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })
+                )}
+              </TableBody>
+            </Table>
           </div>
         </>
       )}

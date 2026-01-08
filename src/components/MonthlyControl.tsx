@@ -42,17 +42,37 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
     const inMovements = monthMovements.filter(m => m.flow === "in");
     const outMovements = monthMovements.filter(m => m.flow === "out");
 
+    // Filtrar movimientos de clientes del mes seleccionado
+    const monthClientMovements = clientMovements.filter(m => {
+      const date = new Date(m.createdAt);
+      return date.getMonth() === selectedMonth && date.getFullYear() === selectedYear && m.flow === "out";
+    });
+
     const totalKgIn = inMovements.reduce((sum, m) => sum + (m.weightKg || 0), 0);
     const totalKgOut = outMovements.reduce((sum, m) => sum + (m.weightKg || 0), 0);
+    const totalKgOutClients = monthClientMovements.reduce((sum, m) => sum + (m.weightKg || 0), 0);
+    
     // Contar movimientos = baldes (1 escaneo = 1 balde)
     const totalBaldesIn = inMovements.length;
-    const totalBaldesOut = outMovements.length;
+    const totalBaldesOut = outMovements.length + monthClientMovements.length;
 
-    const totalRevenue = outMovements.reduce((sum, m) => sum + (m.total || 0), 0);
+    const totalRevenue = outMovements.reduce((sum, m) => sum + (m.total || 0), 0) + 
+                         monthClientMovements.reduce((sum, m) => sum + (m.total || 0), 0);
 
-    // Top sabores vendidos
+    // Top sabores vendidos (incluir salidas generales + clientes)
     const flavorMap = new Map<string, { count: number; kg: number; revenue: number }>();
+    
+    // Salidas generales
     outMovements.forEach(m => {
+      const current = flavorMap.get(m.flavorName) || { count: 0, kg: 0, revenue: 0 };
+      current.count += 1;  // Contar baldes
+      current.kg += m.weightKg || 0;
+      current.revenue += m.total || 0;
+      flavorMap.set(m.flavorName, current);
+    });
+
+    // Salidas de clientes
+    monthClientMovements.forEach(m => {
       const current = flavorMap.get(m.flavorName) || { count: 0, kg: 0, revenue: 0 };
       current.count += 1;  // Contar baldes
       current.kg += m.weightKg || 0;
@@ -79,6 +99,11 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
         const date = new Date(m.createdAt);
         return date.getDate() === day;
       });
+
+      const dayClientMovements = monthClientMovements.filter(m => {
+        const date = new Date(m.createdAt);
+        return date.getDate() === day;
+      });
       
       const dayIn = dayMovements
         .filter(m => m.flow === "in")
@@ -87,8 +112,11 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
       const dayOut = dayMovements
         .filter(m => m.flow === "out")
         .reduce((sum, m) => sum + (m.weightKg || 0), 0);
+
+      const dayOutClients = dayClientMovements
+        .reduce((sum, m) => sum + (m.weightKg || 0), 0);
       
-      dailyData.push({ day, in: dayIn, out: dayOut });
+      dailyData.push({ day, in: dayIn, out: dayOut + dayOutClients });
     }
 
     // Calcular estadísticas de clientes por semana
@@ -153,7 +181,7 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
       totalBaldesIn,
       totalBaldesOut,
       totalKgIn,
-      totalKgOut,
+      totalKgOut: totalKgOut + totalKgOutClients,
       totalRevenue,
       topFlavors,
       dailyData,

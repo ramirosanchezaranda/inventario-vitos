@@ -256,6 +256,14 @@ export async function getStock(): Promise<StockItem[]> {
     .order('created_at', { ascending: false })
     .limit(10000);
 
+  // Obtener también las salidas de clientes
+  const { data: clientOut } = await supabase
+    .from('client_movements')
+    .select('*')
+    .eq('flow', 'out')
+    .order('created_at', { ascending: false })
+    .limit(10000);
+
   const stockMap = new Map<string, { 
     totalIn: number; 
     totalOut: number;
@@ -288,7 +296,7 @@ export async function getStock(): Promise<StockItem[]> {
     stockMap.set(move.flavorName, current);
   }
 
-  // Contar salidas (cada escaneo = 1 balde)
+  // Contar salidas generales (cada escaneo = 1 balde)
   for (const m of (allOut || [])) {
     const move = dbMovementToMovement(m);
     if (move.weightKg == null) continue;
@@ -303,6 +311,26 @@ export async function getStock(): Promise<StockItem[]> {
     };
     current.totalOut += move.weightKg;
     current.countOut += 1;  // +1 balde por cada escaneo
+    if (move.createdAt > current.lastUpdated) current.lastUpdated = move.createdAt;
+    if (move.pricePerKg != null) current.pricesOut.push(move.pricePerKg);
+    stockMap.set(move.flavorName, current);
+  }
+
+  // Contar salidas de clientes (cada escaneo = 1 balde)
+  for (const m of (clientOut || [])) {
+    const move = dbClientMovementToClientMovement(m);
+    if (move.weightKg == null) continue;
+    const current = stockMap.get(move.flavorName) || { 
+      totalIn: 0, 
+      totalOut: 0,
+      countIn: 0,
+      countOut: 0,
+      lastUpdated: move.createdAt, 
+      pricesIn: [],
+      pricesOut: []
+    };
+    current.totalOut += move.weightKg;
+    current.countOut += 1;  // +1 balde por cada escaneo de cliente
     if (move.createdAt > current.lastUpdated) current.lastUpdated = move.createdAt;
     if (move.pricePerKg != null) current.pricesOut.push(move.pricePerKg);
     stockMap.set(move.flavorName, current);

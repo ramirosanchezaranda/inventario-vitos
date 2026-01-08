@@ -143,6 +143,12 @@ export default function App() {
       setClients(clientsList);
       const clientMovs = await listAllClientMovements();
       setAllClientMovements(clientMovs);
+    } else if (flow === "out") {
+      // Cargar movimientos de clientes para la vista de salidas
+      const clientMovs = await listAllClientMovements();
+      setAllClientMovements(clientMovs);
+      const r = await listMovements(flow, 250);
+      setRows(r);
     } else {
       const r = await listMovements(flow, 250);
       setRows(r);
@@ -625,11 +631,6 @@ export default function App() {
               </Tabs>
 
               <div className="ml-auto flex items-center gap-2">
-                {flow === "out" && (
-                  <Button variant="warning" size="md" onClick={onExport}>
-                    📄 Exportar PDF (Todas)
-                  </Button>
-                )}
                 <div className="hidden lg:block text-xs text-muted-foreground">
                   Atajos: Esc cancelar · / buscar gusto
                 </div>
@@ -670,7 +671,7 @@ export default function App() {
               ) : flow === "monthly" ? (
                 <MonthlyControl movements={allMovements} clients={clients} clientMovements={allClientMovements} />
               ) : flow === "out" ? (
-                <OutflowWithClients rows={rows} onVoid={onVoid} selectedClient={selectedOutflowClient} onClientSelect={setSelectedOutflowClient} />
+                <OutflowWithClients rows={rows} onVoid={onVoid} selectedClient={selectedOutflowClient} onClientSelect={setSelectedOutflowClient} allClientMovements={allClientMovements} />
               ) : (
                 <MovementsTable rows={rows} onVoid={onVoid} />
               )}
