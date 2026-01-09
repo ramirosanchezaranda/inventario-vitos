@@ -49,6 +49,13 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
       return date.getMonth() === selectedMonth && date.getFullYear() === selectedYear && m.flow === "out";
     });
 
+    console.log('=== DEBUG MONTHLY CONTROL ===');
+    console.log('Total clientMovements:', clientMovements.length);
+    console.log('clientMovements del mes:', monthClientMovements.length);
+    console.log('Mes seleccionado:', selectedMonth, 'Año:', selectedYear);
+    console.log('clientMovements sample:', clientMovements.slice(0, 3));
+    console.log('============================');
+
     const totalKgIn = inMovements.reduce((sum, m) => sum + (m.weightKg || 0), 0);
     const totalKgOut = outMovements.reduce((sum, m) => sum + (m.weightKg || 0), 0);
     const totalKgOutClients = monthClientMovements.reduce((sum, m) => sum + (m.weightKg || 0), 0);
@@ -395,12 +402,16 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
       </div>
 
       {/* Ventas por Cliente con detalle diario */}
-      {stats.clientStats.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>👥 Ventas por Cliente</CardTitle>
-          </CardHeader>
-          <CardContent>
+      <Card>
+        <CardHeader>
+          <CardTitle>👥 Ventas por Cliente</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {!stats.clientStats || stats.clientStats.length === 0 ? (
+            <div className="text-muted-foreground text-center py-8">
+              No hay ventas de clientes registradas este mes
+            </div>
+          ) : (
             <div className="space-y-3">
               {stats.clientStats.map((client) => {
                 const isExpanded = expandedClients.has(client.clientName);
@@ -490,9 +501,9 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
                 );
               })}
             </div>
-          </CardContent>
-        </Card>
-      )}
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

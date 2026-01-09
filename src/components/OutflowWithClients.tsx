@@ -558,14 +558,8 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
       // Eliminar movimientos de entrada que coincidan por precio o kilo
       const deletedInflows = await deleteMatchingInflows(clientMovements);
       
-      // Eliminar todos los movimientos del cliente (resetear a 0)
-      const deletedClientMovements = await deleteAllClientMovements(selectedClient.id);
-      
-      // Actualizar la vista
-      await refreshClientData(selectedClient.id);
-      
-      toast("PDF exportado y registros limpiados", {
-        description: `${deletedClientMovements} ventas del cliente y ${deletedInflows} entradas eliminadas`
+      toast("PDF exportado exitosamente", {
+        description: deletedInflows > 0 ? `${deletedInflows} registros eliminados de entrada` : "PDF generado"
       });
     } catch (e) {
       toast("Error al exportar PDF");
