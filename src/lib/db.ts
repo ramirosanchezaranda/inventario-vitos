@@ -216,34 +216,12 @@ export async function insertMovement(input: Omit<Movement, "id" | "createdAt">):
 }
 
 export async function voidMovement(id: string) {
-  // Primero obtener los datos del movimiento antes de eliminarlo
-  const { data: movement, error: fetchError } = await supabase
-    .from('movements')
-    .select('weight_kg, price_per_kg, total, flavor_name')
-    .eq('id', id)
-    .single();
-
-  if (fetchError) throw fetchError;
-
-  // Eliminar el movimiento de movements
   const { error } = await supabase
     .from('movements')
     .delete()
     .eq('id', id);
 
   if (error) throw error;
-
-  // Buscar y eliminar en client_movements movimientos que coincidan por precio o peso
-  if (movement) {
-    const { error: deleteClientError } = await supabase
-      .from('client_movements')
-      .delete()
-      .eq('flavor_name', movement.flavor_name)
-      .or(`weight_kg.eq.${movement.weight_kg},price_per_kg.eq.${movement.price_per_kg}`);
-
-    // No lanzar error si no encuentra coincidencias en client_movements
-    if (deleteClientError) console.warn('Error deleting from client_movements:', deleteClientError);
-  }
 }
 
 export async function deleteFlavorMovements(flavorName: string): Promise<number> {
@@ -684,4 +662,39 @@ export async function migrateOrphanOutflowsToClient(clientName: string): Promise
     .eq('flow', 'out');
 
   return orphanMovements.length;
+}
+
+export async function deleteMatchingInflows(clientMovements: ClientMovement[]): Promise<number> {
+  // Para cada movimiento del cliente, buscar y eliminar un movimiento de entrada que coincida
+  let deletedCount = 0;
+
+  for (const clientMovement of clientMovements) {
+    // Buscar movimiento de entrada que coincida por gusto y (precio o peso)
+    const { data: matchingInflows } = await supabase
+      .from('movements')
+      .select('*')
+      .eq('flow', 'in')
+      .eq('flavor_name', clientMovement.flavorName)
+      .eq('status', 'ok');
+
+    if (!matchingInflows || matchingInflows.length === 0) continue;
+
+    // Buscar coincidencia por precio o peso
+    const match = matchingInflows.find(inflow => 
+      (inflow.price_per_kg && clientMovement.pricePerKg && inflow.price_per_kg === clientMovement.pricePerKg) ||
+      (inflow.weight_kg && clientMovement.weightKg && Math.abs(parseFloat(inflow.weight_kg) - clientMovement.weightKg) < 0.001)
+    );
+
+    if (match) {
+      // Eliminar el movimiento de entrada que coincide
+      await supabase
+        .from('movements')
+        .delete()
+        .eq('id', match.id);
+      
+      deletedCount++;
+    }
+  }
+
+  return deletedCount;
 }

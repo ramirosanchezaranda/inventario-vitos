@@ -15,7 +15,8 @@ import {
   updateClientName,
   voidClientMovement,
   deleteClientFlavorMovements,
-  deleteAllClientMovements
+  deleteAllClientMovements,
+  deleteMatchingInflows
 } from "../lib/db";
 import { fmtTime } from "../lib/utils";
 import jsPDF from "jspdf";
@@ -554,7 +555,18 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
 
       pdf.save(`cliente_${selectedClient.name}_${new Date().toISOString().split('T')[0]}.pdf`);
       
-      toast("PDF exportado exitosamente");
+      // Eliminar movimientos de entrada que coincidan por precio o kilo
+      const deletedInflows = await deleteMatchingInflows(clientMovements);
+      
+      // Eliminar todos los movimientos del cliente (resetear a 0)
+      const deletedClientMovements = await deleteAllClientMovements(selectedClient.id);
+      
+      // Actualizar la vista
+      await refreshClientData(selectedClient.id);
+      
+      toast("PDF exportado y registros limpiados", {
+        description: `${deletedClientMovements} ventas del cliente y ${deletedInflows} entradas eliminadas`
+      });
     } catch (e) {
       toast("Error al exportar PDF");
       console.error(e);
