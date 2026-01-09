@@ -15,6 +15,7 @@ type Props = {
   onPriceChange: (v: number | null) => void;
   onFlowChange: (f: "in" | "out") => void;
   onWeightChange: (v: number | null) => void;
+  onTotalChange: (v: number | null) => void;
   onManualAdd: () => void;
 };
 
@@ -66,7 +67,16 @@ export default function TicketCard(p: Props) {
                 onChange={(e) => {
                   const val = e.target.value.replace(/[^\d.]/g, "");
                   const n = parseFloat(val);
-                  p.onWeightChange(Number.isFinite(n) && n > 0 ? n : null);
+                  const weight = Number.isFinite(n) && n > 0 ? n : null;
+                  p.onWeightChange(weight);
+                  
+                  // Calcular total automáticamente desde peso
+                  if (weight != null && p.pricePerKg != null) {
+                    const calculatedTotal = Math.round(weight * p.pricePerKg);
+                    p.onTotalChange(calculatedTotal);
+                  } else {
+                    p.onTotalChange(null);
+                  }
                 }}
               />
             </div>
@@ -87,7 +97,25 @@ export default function TicketCard(p: Props) {
 
             <div>
               <div className="text-sm text-muted-foreground">Total</div>
-              <div className="text-xl font-medium">{p.total != null ? `$${p.total}` : "—"}</div>
+              <Input
+                inputMode="numeric"
+                placeholder="Ej: 49875"
+                aria-label="Total"
+                value={p.total ?? ""}
+                onChange={(e) => {
+                  const n = Number(String(e.target.value).replace(/[^\d]/g, ""));
+                  const total = Number.isFinite(n) && n > 0 ? n : null;
+                  p.onTotalChange(total);
+                  
+                  // Calcular peso automáticamente desde total
+                  if (total != null && p.pricePerKg != null && p.pricePerKg > 0) {
+                    const calculatedWeight = total / p.pricePerKg;
+                    p.onWeightChange(calculatedWeight);
+                  } else {
+                    p.onWeightChange(null);
+                  }
+                }}
+              />
             </div>
           </div>
 

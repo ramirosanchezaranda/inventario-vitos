@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Card } from "./ui/card";
@@ -14,7 +14,8 @@ import {
   listClients,
   updateClientName,
   voidClientMovement,
-  deleteClientFlavorMovements
+  deleteClientFlavorMovements,
+  deleteAllClientMovements
 } from "../lib/db";
 import { fmtTime } from "../lib/utils";
 import jsPDF from "jspdf";
@@ -27,9 +28,21 @@ type Props = {
   selectedClient?: Client | null;
   onClientSelect?: (client: Client | null) => void;
   allClientMovements?: ClientMovement[];
+  refreshTrigger?: number;
 };
 
-export default function OutflowWithClients({ rows, onVoid, selectedClient: propSelectedClient, onClientSelect, allClientMovements = [] }: Props) {
+type SortField = "flavorName" | "countOut" | "totalOut" | "averagePricePerKgOut" | "totalPrice";
+type SortDirection = "asc" | "desc";
+
+type MovementSortField = "createdAt" | "flavorName" | "weightKg" | "pricePerKg" | "total";
+
+const getBaldeColor = (count: number) => {
+  if (count <= 2) return "text-red-600";
+  if (count <= 4) return "text-yellow-600";
+  return "text-green-600";
+};
+
+export default function OutflowWithClients({ rows, onVoid, selectedClient: propSelectedClient, onClientSelect, allClientMovements = [], refreshTrigger }: Props) {
   const [clients, setClients] = useState<Client[]>([]);
   const [newClientName, setNewClientName] = useState("");
   const [selectedClient, setSelectedClient] = useState<Client | null>(propSelectedClient || null);
@@ -38,6 +51,159 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
   const [editingClientId, setEditingClientId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  
+  // Estados de ordenamiento para tabla de gustos
+  const [sortField, setSortField] = useState<SortField>("flavorName");
+  const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
+  
+  // Estados de ordenamiento para tabla de movimientos
+  const [movementSortField, setMovementSortField] = useState<MovementSortField>("createdAt");
+  const [movementSortDirection, setMovementSortDirection] = useState<SortDirection>("desc");
+  
+  // Estados de ordenamiento para tabla de totales (todos los clientes)
+  const [totalsSortField, setTotalsSortField] = useState<MovementSortField>("createdAt");
+  const [totalsSortDirection, setTotalsSortDirection] = useState<SortDirection>("desc");
+
+  // Estado para expandir/colapsar gustos
+  const [expandedFlavors, setExpandedFlavors] = useState<Set<string>>(new Set());
+
+  const toggleFlavor = (flavorName: string) => {
+    const newExpanded = new Set(expandedFlavors);
+    if (newExpanded.has(flavorName)) {
+      newExpanded.delete(flavorName);
+    } else {
+      newExpanded.add(flavorName);
+    }
+    setExpandedFlavors(newExpanded);
+  };
+
+  const handleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortDirection(sortDirection === "asc" ? "desc" : "asc");
+    } else {
+      setSortField(field);
+      setSortDirection("asc");
+    }
+  };
+
+  const handleMovementSort = (field: MovementSortField) => {
+    if (movementSortField === field) {
+      setMovementSortDirection(movementSortDirection === "asc" ? "desc" : "asc");
+    } else {
+      setMovementSortField(field);
+      setMovementSortDirection("asc");
+    }
+  };
+
+  const handleTotalsSort = (field: MovementSortField) => {
+    if (totalsSortField === field) {
+      setTotalsSortDirection(totalsSortDirection === "asc" ? "desc" : "asc");
+    } else {
+      setTotalsSortField(field);
+      setTotalsSortDirection("asc");
+    }
+  };
+
+  const SortIcon = ({ field, currentField, direction }: { field: string; currentField: string; direction: SortDirection }) => {
+    if (currentField !== field) return <span className="text-muted-foreground ml-1">↕</span>;
+    return <span className="ml-1">{direction === "asc" ? "↑" : "↓"}</span>;
+  };
+
+  // Ordenar datos de gustos
+  const sortedStockData = useMemo(() => {
+    return [...clientStockData].sort((a, b) => {
+      let aVal: any;
+      let bVal: any;
+
+      switch (sortField) {
+        case "flavorName":
+          aVal = a.flavorName;
+          bVal = b.flavorName;
+          break;
+        case "countOut":
+          aVal = a.countOut;
+          bVal = b.countOut;
+          break;
+        case "totalOut":
+          aVal = a.totalOut;
+          bVal = b.totalOut;
+          break;
+        case "averagePricePerKgOut":
+          aVal = a.averagePricePerKgOut || 0;
+          bVal = b.averagePricePerKgOut || 0;
+          break;
+        case "totalPrice":
+          aVal = a.totalOut * (a.averagePricePerKgOut || 0);
+          bVal = b.totalOut * (b.averagePricePerKgOut || 0);
+          break;
+        default:
+          aVal = a.flavorName;
+          bVal = b.flavorName;
+      }
+
+      if (aVal == null) return 1;
+      if (bVal == null) return -1;
+
+      if (aVal < bVal) return sortDirection === "asc" ? -1 : 1;
+      if (aVal > bVal) return sortDirection === "asc" ? 1 : -1;
+      return 0;
+    });
+  }, [clientStockData, sortField, sortDirection]);
+
+  // Agrupar movimientos por gusto
+  const groupedClientMovements = useMemo(() => {
+    const groups = new Map<string, ClientMovement[]>();
+    
+    clientMovements.forEach(movement => {
+      if (!groups.has(movement.flavorName)) {
+        groups.set(movement.flavorName, []);
+      }
+      groups.get(movement.flavorName)!.push(movement);
+    });
+
+    // Ordenar movimientos dentro de cada grupo
+    groups.forEach((movements) => {
+      movements.sort((a, b) => {
+        let aVal: any = a[movementSortField];
+        let bVal: any = b[movementSortField];
+
+        if (movementSortField === "createdAt") {
+          aVal = new Date(a.createdAt).getTime();
+          bVal = new Date(b.createdAt).getTime();
+        }
+
+        if (aVal == null) return 1;
+        if (bVal == null) return -1;
+
+        if (aVal < bVal) return movementSortDirection === "asc" ? -1 : 1;
+        if (aVal > bVal) return movementSortDirection === "asc" ? 1 : -1;
+        return 0;
+      });
+    });
+
+    // Convertir a array y ordenar grupos por nombre de gusto
+    return Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b));
+  }, [clientMovements, movementSortField, movementSortDirection]);
+
+  // Ordenar totales de todos los clientes
+  const sortedAllClientMovements = useMemo(() => {
+    return [...allClientMovements].sort((a, b) => {
+      let aVal: any = a[totalsSortField];
+      let bVal: any = b[totalsSortField];
+
+      if (totalsSortField === "createdAt") {
+        aVal = new Date(a.createdAt).getTime();
+        bVal = new Date(b.createdAt).getTime();
+      }
+
+      if (aVal == null) return 1;
+      if (bVal == null) return -1;
+
+      if (aVal < bVal) return totalsSortDirection === "asc" ? -1 : 1;
+      if (aVal > bVal) return totalsSortDirection === "asc" ? 1 : -1;
+      return 0;
+    });
+  }, [allClientMovements, totalsSortField, totalsSortDirection]);
 
   async function refreshClients() {
     try {
@@ -75,7 +241,7 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
     if (selectedClient) {
       refreshClientData(selectedClient.id);
     }
-  }, [selectedClient]);
+  }, [selectedClient, refreshTrigger]);
 
   async function handleCreateClient() {
     if (!newClientName.trim()) {
@@ -387,7 +553,8 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
       pdf.text(`Total $: $${totalVenta.toLocaleString()}`, margin, y);
 
       pdf.save(`cliente_${selectedClient.name}_${new Date().toISOString().split('T')[0]}.pdf`);
-      toast("PDF exportado");
+      
+      toast("PDF exportado exitosamente");
     } catch (e) {
       toast("Error al exportar PDF");
       console.error(e);
@@ -525,7 +692,7 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
       </Card>
 
       {/* Panel principal */}
-      {selectedClient ? (
+      {selectedClient && (
         <>
           {/* Encabezado del cliente con botón PDF */}
           <div className="flex items-center justify-between">
@@ -540,52 +707,135 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
             </Button>
           </div>
 
-          {/* Tabla de baldes por gusto */}
+          {/* Tabla de baldes por gusto con grupos colapsables */}
           <div className="rounded-lg border border-border overflow-hidden">
-            <div className="max-h-[calc(100vh-600px)] overflow-auto">
+            <div className="max-h-[400px] overflow-auto">
               <Table>
                 <TableHeader className="sticky top-0 z-10 bg-card">
                   <TableRow>
-                    <TableHead className="sticky top-0 bg-card">Gusto</TableHead>
-                    <TableHead className="sticky top-0 bg-card text-right">Baldes</TableHead>
-                    <TableHead className="sticky top-0 bg-card text-right">Kg</TableHead>
-                    <TableHead className="sticky top-0 bg-card text-right">$/kg Promedio</TableHead>
-                    <TableHead className="sticky top-0 bg-card text-right">Total Venta</TableHead>
+                    <TableHead 
+                      className="sticky top-0 bg-card cursor-pointer hover:bg-accent"
+                      onClick={() => handleSort("flavorName")}
+                    >
+                      Gusto<SortIcon field="flavorName" currentField={sortField} direction={sortDirection} />
+                    </TableHead>
+                    <TableHead 
+                      className="sticky top-0 bg-card text-right cursor-pointer hover:bg-accent"
+                      onClick={() => handleSort("totalOut")}
+                    >
+                      Kg<SortIcon field="totalOut" currentField={sortField} direction={sortDirection} />
+                    </TableHead>
+                    <TableHead 
+                      className="sticky top-0 bg-card text-right cursor-pointer hover:bg-accent"
+                      onClick={() => handleSort("averagePricePerKgOut")}
+                    >
+                      $/kg<SortIcon field="averagePricePerKgOut" currentField={sortField} direction={sortDirection} />
+                    </TableHead>
+                    <TableHead 
+                      className="sticky top-0 bg-card text-right cursor-pointer hover:bg-accent"
+                      onClick={() => handleSort("totalPrice")}
+                    >
+                      Total<SortIcon field="totalPrice" currentField={sortField} direction={sortDirection} />
+                    </TableHead>
+                    <TableHead 
+                      className="sticky top-0 bg-card text-right cursor-pointer hover:bg-accent"
+                      onClick={() => handleSort("countOut")}
+                    >
+                      Baldes<SortIcon field="countOut" currentField={sortField} direction={sortDirection} />
+                    </TableHead>
                     <TableHead className="sticky top-0 bg-card text-center">Acciones</TableHead>
                   </TableRow>
                 </TableHeader>
 
                 <TableBody>
-                  {clientStockData.length === 0 ? (
+                  {sortedStockData.length === 0 ? (
                     <TableRow>
                       <TableCell colSpan={6} className="text-center text-sm text-muted-foreground py-8">
                         Sin ventas todavía
                       </TableCell>
                     </TableRow>
                   ) : (
-                    clientStockData.map((item) => (
-                      <TableRow key={item.id}>
-                        <TableCell className="font-medium">{item.flavorName}</TableCell>
-                        <TableCell className="text-right">{item.countOut}</TableCell>
-                        <TableCell className="text-right">{item.totalOut.toFixed(3)}</TableCell>
-                        <TableCell className="text-right">
-                          {item.averagePricePerKgOut ? `$${item.averagePricePerKgOut}` : "—"}
-                        </TableCell>
-                        <TableCell className="text-right font-medium">
-                          ${(item.totalOut * (item.averagePricePerKgOut || 0)).toLocaleString()}
-                        </TableCell>
-                        <TableCell className="text-center">
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            onClick={() => handleDeleteFlavorMovements(item.flavorName)}
-                            disabled={isLoading}
+                    sortedStockData.map((item) => {
+                      const isExpanded = expandedFlavors.has(item.flavorName);
+                      const flavorMovements = clientMovements.filter(m => m.flavorName === item.flavorName);
+                      const lastMovement = flavorMovements[0];
+                      
+                      return (
+                        <>
+                          {/* Fila de gusto (header expandible) */}
+                          <TableRow 
+                            key={`flavor-${item.flavorName}`}
+                            className="bg-accent hover:bg-accent/80 cursor-pointer font-medium"
+                            onClick={() => toggleFlavor(item.flavorName)}
                           >
-                            🗑️
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))
+                            <TableCell className="font-mono text-xs">
+                              <span className="flex items-center gap-2">
+                                <span className="text-lg">{isExpanded ? "▼" : "▶"}</span>
+                                <span>{lastMovement ? fmtTime(lastMovement.createdAt) : ""}</span>
+                              </span>
+                              <div className="text-sm font-medium text-foreground mt-1">{item.flavorName}</div>
+                            </TableCell>
+                            <TableCell className="text-right">{item.totalOut.toFixed(3)} kg</TableCell>
+                            <TableCell className="text-right">
+                              {item.averagePricePerKgOut ? `$${item.averagePricePerKgOut}` : "—"}
+                            </TableCell>
+                            <TableCell className="text-right font-bold">
+                              ${(item.totalOut * (item.averagePricePerKgOut || 0)).toLocaleString()}
+                            </TableCell>
+                            <TableCell className={`font-bold text-2xl ${getBaldeColor(item.countOut)}`}>
+                              {item.countOut} baldes
+                            </TableCell>
+                            <TableCell className="text-center">
+                              <Button
+                                size="sm"
+                                variant="danger"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDeleteFlavorMovements(item.flavorName);
+                                }}
+                                disabled={isLoading}
+                              >
+                                🗑️
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+
+                          {/* Filas de movimientos (solo si está expandido) */}
+                          {isExpanded && flavorMovements.map((m) => (
+                            <TableRow key={m.id} className="bg-card/50">
+                              <TableCell className="font-mono text-xs pl-8">
+                                {fmtTime(m.createdAt)}
+                              </TableCell>
+                              <TableCell className="text-right">
+                                {m.weightKg != null ? m.weightKg.toFixed(3) : "—"}
+                              </TableCell>
+                              <TableCell className="text-right">
+                                {m.pricePerKg != null ? `$${m.pricePerKg}` : "—"}
+                              </TableCell>
+                              <TableCell className="text-right">
+                                {m.total != null ? `$${m.total}` : "—"}
+                              </TableCell>
+                              <TableCell className="font-mono text-xs break-all text-sm text-muted-foreground">
+                                {m.barcode}
+                              </TableCell>
+                              <TableCell className="text-center">
+                                <Button
+                                  variant="danger"
+                                  size="sm"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleVoidMovement(m.id);
+                                  }}
+                                  disabled={isLoading}
+                                >
+                                  🗑️
+                                </Button>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </>
+                      );
+                    })
                   )}
                 </TableBody>
               </Table>
@@ -594,178 +844,25 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
 
           {/* Totales del cliente */}
           {clientStockData.length > 0 && (
-            <Card className="p-4 bg-accent">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div>
-                  <div className="text-sm text-muted-foreground mb-1">Total Baldes Vendidos</div>
-                  <div className="text-3xl font-bold">{clientTotals.totalBaldes}</div>
+            <Card className="p-2 bg-accent">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              <div>
+                  <div className="text-[10px] text-muted-foreground">Total Baldes Vendidos</div>
+                  <div className={`text-2xl font-bold ${getBaldeColor(clientTotals.totalBaldes)}`}>{clientTotals.totalBaldes}</div>
                 </div>
                 <div>
-                  <div className="text-sm text-muted-foreground mb-1">Peso Total</div>
-                  <div className="text-3xl font-bold">{clientTotals.totalKg.toFixed(1)} kg</div>
+                  <div className="text-[10px] text-muted-foreground">Peso Total</div>
+                  <div className="text-base font-bold">{clientTotals.totalKg.toFixed(1)} kg</div>
                 </div>
                 <div>
-                  <div className="text-sm text-muted-foreground mb-1">Total Venta</div>
-                  <div className="text-3xl font-bold text-green-600">
+                  <div className="text-[10px] text-muted-foreground">Total Venta</div>
+                  <div className="text-base font-bold text-green-600">
                     ${Math.round(clientTotals.totalPrice).toLocaleString()}
                   </div>
                 </div>
               </div>
             </Card>
           )}
-
-          {/* Tabla detallada de movimientos */}
-          <div className="flex-1 min-h-0">
-            <div className="text-sm font-semibold mb-2">Historial de movimientos</div>
-            <div className="flex-1 rounded-lg border border-border overflow-hidden flex flex-col">
-              <div className="max-h-[calc(100vh-950px)] overflow-auto flex-1">
-                <Table>
-                  <TableHeader className="sticky top-0 z-10 bg-card">
-                    <TableRow>
-                      <TableHead className="sticky top-0 bg-card">Hora</TableHead>
-                      <TableHead className="sticky top-0 bg-card">Gusto</TableHead>
-                      <TableHead className="sticky top-0 bg-card">Kg</TableHead>
-                      <TableHead className="sticky top-0 bg-card">$/kg</TableHead>
-                      <TableHead className="sticky top-0 bg-card">Total</TableHead>
-                      <TableHead className="sticky top-0 bg-card">Código</TableHead>
-                      <TableHead className="sticky top-0 bg-card text-right">Acción</TableHead>
-                    </TableRow>
-                  </TableHeader>
-
-                  <TableBody>
-                    {clientMovements.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={7} className="text-center text-sm text-muted-foreground py-8">
-                          Sin movimientos
-                        </TableCell>
-                      </TableRow>
-                    ) : (
-                      clientMovements.map((m) => (
-                        <TableRow key={m.id}>
-                          <TableCell className="font-mono text-xs">
-                            {fmtTime(m.createdAt)}
-                          </TableCell>
-                          <TableCell>{m.flavorName}</TableCell>
-                          <TableCell>
-                            {m.weightKg != null ? m.weightKg.toFixed(3) : "—"}
-                          </TableCell>
-                          <TableCell>
-                            {m.pricePerKg != null ? `$${m.pricePerKg}` : "—"}
-                          </TableCell>
-                          <TableCell>
-                            {m.total != null ? `$${m.total}` : "—"}
-                          </TableCell>
-                          <TableCell className="font-mono text-xs break-all max-w-[150px]">
-                            {m.barcode}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <Button
-                              variant="danger"
-                              size="sm"
-                              onClick={() => handleVoidMovement(m.id)}
-                              disabled={isLoading}
-                            >
-                              🗑️
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      ))
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
-            </div>
-          </div>
-        </>
-      ) : (
-        <>
-          {/* Vista de todas las salidas cuando no hay cliente seleccionado */}
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-lg font-bold">Total de Salidas</h2>
-            <Button
-              onClick={handleExportAllOutflows}
-              disabled={isLoading || allClientMovements.length === 0}
-              className="bg-green-600 hover:bg-green-700"
-              size="sm"
-            >
-              📄 Exportar PDF
-            </Button>
-          </div>
-
-          {/* Resumen de totales */}
-          <Card className="p-4 bg-accent mb-3">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div>
-                <div className="text-sm text-muted-foreground mb-1">Total Baldes</div>
-                <div className="text-2xl font-bold">{allClientMovements.length}</div>
-              </div>
-              <div>
-                <div className="text-sm text-muted-foreground mb-1">Total Kg</div>
-                <div className="text-2xl font-bold">
-                  {allClientMovements.reduce((sum, m) => sum + (m.weightKg || 0), 0).toFixed(1)} kg
-                </div>
-              </div>
-              <div>
-                <div className="text-sm text-muted-foreground mb-1">Total Ventas</div>
-                <div className="text-2xl font-bold text-green-600">
-                  ${allClientMovements.reduce((sum, m) => sum + (m.total || 0), 0).toLocaleString()}
-                </div>
-              </div>
-            </div>
-          </Card>
-
-          <div className="flex-1 min-h-0 overflow-auto border rounded-md">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Hora</TableHead>
-                  <TableHead>Cliente</TableHead>
-                  <TableHead>Gusto</TableHead>
-                  <TableHead>Kg</TableHead>
-                  <TableHead>$/kg</TableHead>
-                  <TableHead>Total</TableHead>
-                  <TableHead className="w-16">Acciones</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {allClientMovements.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={7} className="text-center text-muted-foreground">
-                      Sin registros todavía
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  [...allClientMovements]
-                    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-                    .map((m) => {
-                      const clientName = clients.find(c => c.id === m.clientId)?.name || "—";
-                      return (
-                        <TableRow key={m.id} className={m.status === "voided" ? "opacity-50 line-through" : ""}>
-                          <TableCell className="text-xs">{fmtTime(m.createdAt)}</TableCell>
-                          <TableCell className="text-xs font-medium">{clientName}</TableCell>
-                          <TableCell className="text-xs">{m.flavorName}</TableCell>
-                          <TableCell className="text-xs">{m.weightKg?.toFixed(3) || "—"}</TableCell>
-                          <TableCell className="text-xs">{m.pricePerKg ? `$${m.pricePerKg}` : "—"}</TableCell>
-                          <TableCell className="text-xs font-medium">{m.total ? `$${m.total}` : "—"}</TableCell>
-                          <TableCell>
-                            {m.status !== "voided" && (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="h-6 w-6 p-0 text-red-500 hover:text-red-700"
-                                onClick={() => onVoid(m.id, true)}
-                              >
-                                ✕
-                              </Button>
-                            )}
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })
-                )}
-              </TableBody>
-            </Table>
-          </div>
         </>
       )}
     </div>

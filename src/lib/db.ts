@@ -216,12 +216,34 @@ export async function insertMovement(input: Omit<Movement, "id" | "createdAt">):
 }
 
 export async function voidMovement(id: string) {
+  // Primero obtener los datos del movimiento antes de eliminarlo
+  const { data: movement, error: fetchError } = await supabase
+    .from('movements')
+    .select('weight_kg, price_per_kg, total, flavor_name')
+    .eq('id', id)
+    .single();
+
+  if (fetchError) throw fetchError;
+
+  // Eliminar el movimiento de movements
   const { error } = await supabase
     .from('movements')
     .delete()
     .eq('id', id);
 
   if (error) throw error;
+
+  // Buscar y eliminar en client_movements movimientos que coincidan por precio o peso
+  if (movement) {
+    const { error: deleteClientError } = await supabase
+      .from('client_movements')
+      .delete()
+      .eq('flavor_name', movement.flavor_name)
+      .or(`weight_kg.eq.${movement.weight_kg},price_per_kg.eq.${movement.price_per_kg}`);
+
+    // No lanzar error si no encuentra coincidencias en client_movements
+    if (deleteClientError) console.warn('Error deleting from client_movements:', deleteClientError);
+  }
 }
 
 export async function deleteFlavorMovements(flavorName: string): Promise<number> {
@@ -518,6 +540,35 @@ export async function deleteClientFlavorMovements(clientId: string, flavorName: 
   return data?.length || 0;
 }
 
+export async function deleteAllClientMovements(clientId: string): Promise<number> {
+  // Primero obtener todos los barcodes de los movimientos del cliente
+  const { data: clientMovements } = await supabase
+    .from('client_movements')
+    .select('barcode')
+    .eq('client_id', clientId);
+
+  const barcodes = (clientMovements || []).map(m => m.barcode);
+
+  // Eliminar movimientos del cliente
+  const { data, error } = await supabase
+    .from('client_movements')
+    .delete()
+    .eq('client_id', clientId)
+    .select('*', { count: 'exact' });
+
+  if (error) throw error;
+
+  // Eliminar los movimientos correspondientes de la tabla movements usando los barcodes
+  if (barcodes.length > 0) {
+    await supabase
+      .from('movements')
+      .delete()
+      .in('barcode', barcodes);
+  }
+
+  return data?.length || 0;
+}
+
 export async function getClientStockData(clientId: string): Promise<StockItem[]> {
   const { data: allOut } = await supabase
     .from('client_movements')
@@ -582,4 +633,55 @@ export async function getClientPdfData(clientId: string): Promise<ClientMovement
     .limit(2000);
 
   return (out || []).map(dbClientMovementToClientMovement);
+}
+
+export async function migrateOrphanOutflowsToClient(clientName: string): Promise<number> {
+  // Buscar el cliente por nombre
+  const { data: clients } = await supabase
+    .from('clients')
+    .select('*')
+    .ilike('name', clientName)
+    .limit(1);
+
+  if (!clients || clients.length === 0) {
+    throw new Error(`Cliente "${clientName}" no encontrado`);
+  }
+
+  const client = clients[0];
+
+  // Obtener todos los movimientos huérfanos (flow='out' en tabla movements)
+  const { data: orphanMovements } = await supabase
+    .from('movements')
+    .select('*')
+    .eq('flow', 'out');
+
+  if (!orphanMovements || orphanMovements.length === 0) {
+    return 0;
+  }
+
+  // Insertar cada movimiento en client_movements
+  const insertPromises = orphanMovements.map(m => 
+    supabase.from('client_movements').insert({
+      client_id: client.id,
+      flow: m.flow,
+      flavor_name: m.flavor_name,
+      barcode: m.barcode,
+      raw: m.raw,
+      weight_kg: m.weight_kg,
+      price_per_kg: m.price_per_kg,
+      total: m.total,
+      status: m.status,
+      created_at: m.created_at
+    })
+  );
+
+  await Promise.all(insertPromises);
+
+  // Eliminar los movimientos huérfanos de la tabla movements
+  await supabase
+    .from('movements')
+    .delete()
+    .eq('flow', 'out');
+
+  return orphanMovements.length;
 }

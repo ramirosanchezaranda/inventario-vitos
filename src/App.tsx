@@ -12,9 +12,10 @@ import ThemeToggle from "./components/ThemeToggle";
 import { Alert, AlertDescription, AlertTitle } from "./components/ui/alert";
 
 import type { Flavor, Movement, Flow, StockItem, Client, ClientMovement } from "./lib/types";
-import { deleteFlavorMovements, exportPdfData, getStock, insertMovement, listFlavors, listMovements, seedFlavorsIfEmpty, setFlavorPricePerKg, voidMovement, insertClientMovement, voidClientMovement, listClients, listAllClientMovements } from "./lib/db";
+import { deleteFlavorMovements, exportPdfData, getStock, insertMovement, listFlavors, listMovements, seedFlavorsIfEmpty, setFlavorPricePerKg, voidMovement, insertClientMovement, voidClientMovement, listClients, listAllClientMovements, migrateOrphanOutflowsToClient } from "./lib/db";
 import { parseScan } from "./lib/scan";
 import jsPDF from "jspdf";
+import { supabase } from "./lib/supabase";
 
 export default function App() {
   const [flavors, setFlavors] = useState<Flavor[]>([]);
@@ -43,15 +44,7 @@ export default function App() {
   // Cliente seleccionado para ventas
   const [selectedOutflowClient, setSelectedOutflowClient] = useState<Client | null>(null);
   const [showClientAlert, setShowClientAlert] = useState(false);
-
-  // Calcular total automáticamente cuando cambia peso o precio
-  useEffect(() => {
-    if (ticketWeightKg != null && ticketPricePerKg != null) {
-      setTicketTotal(Math.round(ticketWeightKg * ticketPricePerKg));
-    } else {
-      setTicketTotal(null);
-    }
-  }, [ticketWeightKg, ticketPricePerKg]);
+  const [clientRefreshTrigger, setClientRefreshTrigger] = useState(0);
 
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportClientName, setExportClientName] = useState("");
@@ -176,7 +169,7 @@ export default function App() {
   useEffect(() => {
     if (selectedOutflowClient) {
       setShowClientAlert(false);
-    }
+    } 
   }, [selectedOutflowClient]);
 
   function selectFlavor(name: string) {
@@ -236,6 +229,9 @@ export default function App() {
         total,
         status: "ok"
       });
+      // Actualizar inmediatamente el estado de allClientMovements
+      setAllClientMovements([saved, ...allClientMovements]);
+      setClientRefreshTrigger(prev => prev + 1);
     } else {
       saved = await insertMovement({
         flow: ticketFlow,
@@ -312,6 +308,9 @@ export default function App() {
         total,
         status: "ok"
       });
+      // Actualizar inmediatamente el estado de allClientMovements
+      setAllClientMovements([saved, ...allClientMovements]);
+      setClientRefreshTrigger(prev => prev + 1);
     } else {
       saved = await insertMovement({
         flow: ticketFlow,
@@ -436,16 +435,35 @@ export default function App() {
             ? Math.round(parsed.weightKg * currentPricePerKg)
             : null;
 
-          const saved = await insertMovement({
-            flow: ticketFlow,
-            flavorName: effectiveFlavor,
-            barcode: parsed.barcode,
-            raw: parsed.raw,
-            weightKg: parsed.weightKg,
-            pricePerKg: currentPricePerKg,
-            total,
-            status: "ok"
-          });
+          let saved;
+
+          // Si hay cliente seleccionado en salida, guardar en client_movements
+          if (flow === "out" && selectedOutflowClient) {
+            saved = await insertClientMovement(selectedOutflowClient.id, {
+              flow: ticketFlow,
+              flavorName: effectiveFlavor,
+              barcode: parsed.barcode,
+              raw: parsed.raw,
+              weightKg: parsed.weightKg,
+              pricePerKg: currentPricePerKg,
+              total,
+              status: "ok"
+            });
+            // Actualizar inmediatamente el estado de allClientMovements
+            setAllClientMovements([saved, ...allClientMovements]);
+            setClientRefreshTrigger(prev => prev + 1);
+          } else {
+            saved = await insertMovement({
+              flow: ticketFlow,
+              flavorName: effectiveFlavor,
+              barcode: parsed.barcode,
+              raw: parsed.raw,
+              weightKg: parsed.weightKg,
+              pricePerKg: currentPricePerKg,
+              total,
+              status: "ok"
+            });
+          }
 
           setTicketBarcode(saved.barcode);
           setTicketWeightKg(saved.weightKg);
@@ -574,6 +592,65 @@ export default function App() {
     toast("PDF exportado", { description: `${flowName} de ${exportClientName}` });
   }
 
+  async function showOrphanOutflows() {
+    try {
+      // Obtener todas las salidas de la tabla movements (sin cliente)
+      const { data, error } = await supabase
+        .from('movements')
+        .select('*')
+        .eq('flow', 'out')
+        .order('created_at', { ascending: false });
+
+      if (error) throw error;
+
+      if (!data || data.length === 0) {
+        toast.info("No hay baldes de salida sin cliente", {
+          description: "Todas las salidas están vinculadas a clientes."
+        });
+        return;
+      }
+
+      // Formatear datos
+      const info = data.map((m, i) => {
+        const date = new Date(m.created_at);
+        return `${i + 1}. ${date.toLocaleDateString('es-AR')} ${date.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })} - ${m.flavor_name} - ${m.weight_kg?.toFixed(3) || '?'} kg - $${m.total || 0}`;
+      }).join('\n');
+
+      const totalKg = data.reduce((sum, m) => sum + (parseFloat(m.weight_kg) || 0), 0);
+      const totalMonto = data.reduce((sum, m) => sum + (m.total || 0), 0);
+
+      const message = `=== ${data.length} BALDES SIN CLIENTE ===\n\n${info}\n\n------------------\nTOTAL: ${totalKg.toFixed(3)} kg - $${totalMonto.toLocaleString()}`;
+
+      console.log(message);
+      alert(message);
+      
+      toast.info(`${data.length} baldes sin cliente encontrados`, {
+        description: `Total: ${totalKg.toFixed(1)} kg - $${totalMonto.toLocaleString()}`
+      });
+    } catch (err) {
+      console.error('Error al obtener baldes sin cliente:', err);
+      toast.error("Error", { description: "No se pudieron cargar los datos" });
+    }
+  }
+
+  async function migrateOrphanBaldes() {
+    if (!confirm("¿Migrar todos los baldes sin cliente a 'heladeria lobos'?")) return;
+
+    try {
+      const count = await migrateOrphanOutflowsToClient("heladeria lobos");
+      toast("Migración completada", {
+        description: `${count} baldes migrados a heladeria lobos`
+      });
+      // Recargar datos
+      await refresh();
+    } catch (e: any) {
+      toast("Error al migrar baldes", {
+        description: e.message
+      });
+      console.error(e);
+    }
+  }
+
   return (
     <div className="min-h-screen p-4">
       <div className="mb-4 flex items-center justify-between">
@@ -584,10 +661,11 @@ export default function App() {
         <ThemeToggle />
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_380px] gap-4 items-start">
-        {/* Izq: Ticket + tabla */}
-        <div className="min-h-0 flex flex-col gap-4">
-          <div className="min-h-[320px]">
+      <div className="grid grid-cols-1 lg:grid-cols-[400px_1fr] gap-4 items-start">
+        {/* Izquierda: Ticket arriba + Gustos abajo (ambos cuadrados) */}
+        <div className="flex flex-col gap-4">
+          {/* Ticket - Forma cuadrada */}
+          <div className="min-h-0">
             <TicketCard
               state={uiState}
               flavorName={selectedFlavor}
@@ -600,6 +678,7 @@ export default function App() {
               onPriceChange={(v) => void setPriceAndPersist(v)}
               onFlowChange={setTicketFlow}
               onWeightChange={setTicketWeightKg}
+              onTotalChange={setTicketTotal}
               onManualAdd={addManually}
             />
             {pendingScan && (
@@ -619,7 +698,35 @@ export default function App() {
             )}
           </div>
 
-          <div className="rounded-xl border border-border bg-card p-3 w-full">
+          {/* Gustos - Mismo tamaño que el ticket */}
+          <div className="rounded-xl border border-border bg-card p-3 overflow-hidden">
+            <div className="font-medium mb-2">Gustos</div>
+
+            {/* Alerta si es salida y no hay cliente */}
+            {flow === "out" && !selectedOutflowClient && showClientAlert && (
+              <Alert variant="destructive" className="mb-3">
+                <AlertTitle>⚠️ Cliente requerido</AlertTitle>
+                <AlertDescription>
+                  Debés seleccionar o crear un cliente antes de registrar una salida.
+                </AlertDescription>
+              </Alert>
+            )}
+
+            {/* scroll SOLO dentro del sidebar */}
+            <div className="max-h-[500px] overflow-auto pr-1">
+              <FlavorPicker flavors={flavors} selected={selectedFlavor} onSelect={selectFlavor} />
+            </div>
+          </div>
+
+          {isMobile ? (
+            <div className="text-xs text-muted-foreground">
+              Mobile: los gustos quedan abajo por el layout. Si querés una barra fija tipo "dock", la hacemos.
+            </div>
+          ) : null}
+        </div>
+
+        {/* Derecha: Tablas (rectángulo vertical ancho) */}
+        <div className="min-h-0 flex flex-col gap-4">
             <div className="flex flex-wrap items-center gap-2">
               <Tabs value={flow} onValueChange={(v) => setFlow(v as "in" | "out" | "stock" | "monthly")}>
                 <TabsList>
@@ -641,25 +748,25 @@ export default function App() {
               {flow === "stock" ? (
                 <>
                   {/* Tabla de resumen general */}
-                  <div className="mb-4 rounded-lg border border-border overflow-hidden bg-gradient-to-r from-blue-50 to-purple-50 dark:from-blue-950 dark:to-purple-950">
-                    <div className="p-4">
-                      <h3 className="font-bold text-lg mb-3 text-foreground">📊 Stock General</h3>
-                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                        <div className="bg-card rounded-lg border border-border p-4">
-                          <div className="text-sm text-muted-foreground mb-1">Total Baldes Disponibles</div>
-                          <div className="text-3xl font-bold text-foreground">{stockTotals.totalBaldes}</div>
+                  <div className="mb-3 rounded-lg border border-border overflow-hidden bg-gradient-to-r from-blue-50 to-purple-50 dark:from-blue-950 dark:to-purple-950">
+                    <div className="p-2">
+                      <h3 className="font-bold text-sm mb-2 text-foreground">📊 Stock General</h3>
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2">
+                        <div className="bg-card rounded-lg border border-border p-2">
+                          <div className="text-[10px] text-muted-foreground">Total Baldes Disponibles</div>
+                          <div className="text-base font-bold text-foreground">{stockTotals.totalBaldes}</div>
                         </div>
-                        <div className="bg-card rounded-lg border border-border p-4">
-                          <div className="text-sm text-muted-foreground mb-1">Peso Total Disponible</div>
-                          <div className="text-3xl font-bold text-foreground">{stockTotals.totalKg.toFixed(1)} kg</div>
+                        <div className="bg-card rounded-lg border border-border p-2">
+                          <div className="text-[10px] text-muted-foreground">Peso Total Disponible</div>
+                          <div className="text-base font-bold text-foreground">{stockTotals.totalKg.toFixed(1)} kg</div>
                         </div>
-                        <div className="bg-card rounded-lg border border-border p-4">
-                          <div className="text-sm text-muted-foreground mb-1">Valor Total Stock (Entrada)</div>
-                          <div className="text-3xl font-bold text-green-600">${stockTotals.totalPriceIn.toLocaleString()}</div>
+                        <div className="bg-card rounded-lg border border-border p-2">
+                          <div className="text-[10px] text-muted-foreground">Valor Total Stock (Entrada)</div>
+                          <div className="text-base font-bold text-green-600">${stockTotals.totalPriceIn.toLocaleString()}</div>
                         </div>
-                        <div className="bg-card rounded-lg border border-border p-4">
-                          <div className="text-sm text-muted-foreground mb-1">Valor Total Salidas</div>
-                          <div className="text-3xl font-bold text-red-600">${stockTotals.totalPriceOut.toLocaleString()}</div>
+                        <div className="bg-card rounded-lg border border-border p-2">
+                          <div className="text-[10px] text-muted-foreground">Valor Total Salidas</div>
+                          <div className="text-base font-bold text-red-600">${stockTotals.totalPriceOut.toLocaleString()}</div>
                         </div>
                       </div>
                     </div>
@@ -671,7 +778,7 @@ export default function App() {
               ) : flow === "monthly" ? (
                 <MonthlyControl movements={allMovements} clients={clients} clientMovements={allClientMovements} />
               ) : flow === "out" ? (
-                <OutflowWithClients rows={rows} onVoid={onVoid} selectedClient={selectedOutflowClient} onClientSelect={setSelectedOutflowClient} allClientMovements={allClientMovements} />
+                <OutflowWithClients rows={rows} onVoid={onVoid} selectedClient={selectedOutflowClient} onClientSelect={setSelectedOutflowClient} allClientMovements={allClientMovements} refreshTrigger={clientRefreshTrigger} />
               ) : (
                 <MovementsTable rows={rows} onVoid={onVoid} />
               )}
@@ -685,28 +792,6 @@ export default function App() {
           ) : null}
         </div>
 
-        {/* Der: Gustos (desktop derecha) */}
-        <div className="lg:sticky lg:top-4">
-          <div className="rounded-xl border border-border bg-card p-3 h-[calc(100vh-2rem)] overflow-hidden">
-            <div className="font-medium mb-2">Gustos</div>
-
-            {/* Alerta si es salida y no hay cliente */}
-            {flow === "out" && !selectedOutflowClient && showClientAlert && (
-              <Alert variant="destructive" className="mb-3">
-                <AlertTitle>⚠️ Cliente requerido</AlertTitle>
-                <AlertDescription>
-                  Debés seleccionar o crear un cliente antes de registrar una salida.
-                </AlertDescription>
-              </Alert>
-            )}
-
-            {/* scroll SOLO dentro del sidebar */}
-            <div className="h-[calc(100%-2.5rem)] overflow-auto pr-1">
-              <FlavorPicker flavors={flavors} selected={selectedFlavor} onSelect={selectFlavor} />
-            </div>
-          </div>
-        </div>
-      </div>
 
       {/* Modal de exportación */}
       {showExportModal && (
@@ -740,7 +825,7 @@ export default function App() {
       {/* Footer con versión */}
       <footer className="fixed bottom-0 left-0 right-0 bg-card border-t border-border py-2 px-4">
         <div className="text-center text-xs text-muted-foreground">
-          Helado Scan v1.0.2
+          Helado Scan v1.0.3
         </div>
       </footer>
     </div>

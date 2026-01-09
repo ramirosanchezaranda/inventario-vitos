@@ -19,7 +19,7 @@ type MonthlyStats = {
   dailyData: { day: number; in: number; out: number }[];
   clientStats: { 
     clientName: string; 
-    weeklyData: { week: number; baldes: number; kg: number; revenue: number }[];
+    dailyMovements: { date: string; movements: ClientMovement[] }[];
     total: { baldes: number; kg: number; revenue: number };
   }[];
 };
@@ -28,6 +28,7 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth());
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [stats, setStats] = useState<MonthlyStats | null>(null);
+  const [expandedClients, setExpandedClients] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     calculateStats();
@@ -119,10 +120,10 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
       dailyData.push({ day, in: dayIn, out: dayOut + dayOutClients });
     }
 
-    // Calcular estadísticas de clientes por semana
+    // Calcular estadísticas de clientes por día
     const clientStats: {
       clientName: string;
-      weeklyData: { week: number; baldes: number; kg: number; revenue: number }[];
+      dailyMovements: { date: string; movements: ClientMovement[] }[];
       total: { baldes: number; kg: number; revenue: number };
     }[] = [];
 
@@ -137,29 +138,20 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
 
       if (clientMonthMovements.length === 0) return;
 
-      // Función para obtener el número de semana del mes (1-5)
-      const getWeekOfMonth = (date: Date) => {
-        const firstDay = new Date(date.getFullYear(), date.getMonth(), 1);
-        const dayOfMonth = date.getDate();
-        const dayOfWeek = firstDay.getDay();
-        return Math.ceil((dayOfMonth + dayOfWeek) / 7);
-      };
-
-      // Agrupar por semana
-      const weeklyMap = new Map<number, { baldes: number; kg: number; revenue: number }>();
+      // Agrupar por fecha
+      const dailyMap = new Map<string, ClientMovement[]>();
       
       clientMonthMovements.forEach(m => {
-        const week = getWeekOfMonth(new Date(m.createdAt));
-        const current = weeklyMap.get(week) || { baldes: 0, kg: 0, revenue: 0 };
-        current.baldes += 1;
-        current.kg += m.weightKg || 0;
-        current.revenue += m.total || 0;
-        weeklyMap.set(week, current);
+        const dateStr = new Date(m.createdAt).toLocaleDateString('es-AR');
+        if (!dailyMap.has(dateStr)) {
+          dailyMap.set(dateStr, []);
+        }
+        dailyMap.get(dateStr)!.push(m);
       });
 
-      const weeklyData = Array.from(weeklyMap.entries())
-        .map(([week, data]) => ({ week, ...data }))
-        .sort((a, b) => a.week - b.week);
+      const dailyMovements = Array.from(dailyMap.entries())
+        .map(([date, movements]) => ({ date, movements }))
+        .sort((a, b) => new Date(b.movements[0].createdAt).getTime() - new Date(a.movements[0].createdAt).getTime());
 
       const total = {
         baldes: clientMonthMovements.length,
@@ -169,13 +161,50 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
 
       clientStats.push({
         clientName: client.name,
-        weeklyData,
+        dailyMovements,
         total
       });
     });
 
     // Ordenar clientes por mayor facturación
     clientStats.sort((a, b) => b.total.revenue - a.total.revenue);
+
+    // Agregar baldes "Sin cliente" si existen
+    if (outMovements.length > 0) {
+      // Agrupar por fecha
+      const dailyMap = new Map<string, Movement[]>();
+      
+      outMovements.forEach(m => {
+        const dateStr = new Date(m.createdAt).toLocaleDateString('es-AR');
+        if (!dailyMap.has(dateStr)) {
+          dailyMap.set(dateStr, []);
+        }
+        dailyMap.get(dateStr)!.push(m);
+      });
+
+      const dailyMovements = Array.from(dailyMap.entries())
+        .map(([date, movements]) => ({ 
+          date, 
+          movements: movements.map(m => ({
+            ...m,
+            clientId: '',
+            status: m.status || 'ok'
+          } as ClientMovement))
+        }))
+        .sort((a, b) => new Date(b.movements[0].createdAt).getTime() - new Date(a.movements[0].createdAt).getTime());
+
+      const total = {
+        baldes: outMovements.length,
+        kg: outMovements.reduce((sum, m) => sum + (m.weightKg || 0), 0),
+        revenue: outMovements.reduce((sum, m) => sum + (m.total || 0), 0)
+      };
+
+      clientStats.push({
+        clientName: "⚠️ Sin cliente",
+        dailyMovements,
+        total
+      });
+    }
 
     setStats({
       totalBaldesIn,
@@ -365,55 +394,101 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
         </Card>
       </div>
 
-      {/* Ventas por Cliente por Semana */}
+      {/* Ventas por Cliente con detalle diario */}
       {stats.clientStats.length > 0 && (
         <Card>
           <CardHeader>
-            <CardTitle>👥 Ventas por Cliente (por semana del mes)</CardTitle>
+            <CardTitle>👥 Ventas por Cliente</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="space-y-4">
-              {stats.clientStats.map((client) => (
-                <div key={client.clientName} className="border rounded-lg p-4">
-                  <div className="flex items-center justify-between mb-3">
-                    <h4 className="font-bold text-lg">{client.clientName}</h4>
-                    <div className="text-right">
-                      <div className="text-sm text-muted-foreground">Total del mes</div>
-                      <div className="font-semibold text-green-600">
-                        ${client.total.revenue.toLocaleString()}
+            <div className="space-y-3">
+              {stats.clientStats.map((client) => {
+                const isExpanded = expandedClients.has(client.clientName);
+                
+                return (
+                  <div 
+                    key={client.clientName} 
+                    className={`border rounded-lg overflow-hidden ${
+                      client.clientName === "⚠️ Sin cliente" 
+                        ? "bg-yellow-50 dark:bg-yellow-950 border-yellow-400 dark:border-yellow-600" 
+                        : ""
+                    }`}
+                  >
+                    {/* Header del cliente (clickeable) */}
+                    <div 
+                      className="flex items-center justify-between p-4 cursor-pointer hover:bg-accent/50 transition"
+                      onClick={() => {
+                        const newExpanded = new Set(expandedClients);
+                        if (isExpanded) {
+                          newExpanded.delete(client.clientName);
+                        } else {
+                          newExpanded.add(client.clientName);
+                        }
+                        setExpandedClients(newExpanded);
+                      }}
+                    >
+                      <div className="flex items-center gap-3">
+                        <span className="text-xl">{isExpanded ? "▼" : "▶"}</span>
+                        <h4 className={`font-bold text-lg ${
+                          client.clientName === "⚠️ Sin cliente" 
+                            ? "text-yellow-700 dark:text-yellow-300" 
+                            : ""
+                        }`}>
+                          {client.clientName}
+                        </h4>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-sm text-muted-foreground">Total del mes</div>
+                        <div className="flex gap-4 items-center">
+                          <span className="font-semibold">{client.total.baldes} baldes</span>
+                          <span className="font-semibold">{client.total.kg.toFixed(1)} kg</span>
+                          <span className="font-semibold text-green-600">
+                            ${client.total.revenue.toLocaleString()}
+                          </span>
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
-                    {client.weeklyData.map((week) => (
-                      <div key={week.week} className="bg-accent rounded p-3">
-                        <div className="text-xs text-muted-foreground mb-1">
-                          Semana {week.week}
-                        </div>
-                        <div className="space-y-1">
-                          <div className="text-sm">
-                            <span className="font-medium">{week.baldes}</span> baldes
-                          </div>
-                          <div className="text-sm">
-                            <span className="font-medium">{week.kg.toFixed(1)}</span> kg
-                          </div>
-                          <div className="text-sm font-semibold text-green-600">
-                            ${week.revenue.toLocaleString()}
-                          </div>
+                    {/* Detalle por fecha (expandible) */}
+                    {isExpanded && (
+                      <div className="border-t bg-card/50">
+                        <div className="p-4 space-y-2">
+                          {client.dailyMovements.map((day) => {
+                            const dayBaldes = day.movements.length;
+                            const dayKg = day.movements.reduce((sum, m) => sum + (m.weightKg || 0), 0);
+                            const dayRevenue = day.movements.reduce((sum, m) => sum + (m.total || 0), 0);
+                            
+                            return (
+                              <div key={day.date} className="bg-accent rounded-lg p-3">
+                                <div className="flex justify-between items-center mb-2">
+                                  <div className="font-semibold text-sm">📅 {day.date}</div>
+                                  <div className="flex gap-4 text-sm">
+                                    <span>{dayBaldes} baldes</span>
+                                    <span>{dayKg.toFixed(1)} kg</span>
+                                    <span className="text-green-600 font-semibold">
+                                      ${dayRevenue.toLocaleString()}
+                                    </span>
+                                  </div>
+                                </div>
+                                
+                                {/* Lista de movimientos del día */}
+                                <div className="space-y-1 text-xs text-muted-foreground pl-4">
+                                  {day.movements.map((m, idx) => (
+                                    <div key={idx} className="flex justify-between">
+                                      <span>{m.flavorName}</span>
+                                      <span>{m.weightKg?.toFixed(3)} kg • ${m.total?.toLocaleString()}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
-                    ))}
+                    )}
                   </div>
-
-                  <div className="mt-3 pt-3 border-t flex justify-between text-sm">
-                    <span className="text-muted-foreground">Total:</span>
-                    <div className="font-semibold">
-                      {client.total.baldes} baldes • {client.total.kg.toFixed(1)} kg • ${client.total.revenue.toLocaleString()}
-                    </div>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </CardContent>
         </Card>

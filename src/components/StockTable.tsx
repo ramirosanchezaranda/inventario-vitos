@@ -1,33 +1,145 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
 import { Button } from "./ui/button";
 import type { StockItem } from "../lib/types";
+import { useState, useMemo } from "react";
 
 type Props = {
   items: StockItem[];
   onDelete?: (flavorName: string) => void;
 };
 
+type SortField = "flavorName" | "totalIn" | "totalOut" | "totalKg" | "baldes" | "priceIn" | "priceOut" | "lastUpdated";
+type SortDirection = "asc" | "desc";
+
 export default function StockTable({ items, onDelete }: Props) {
+  const [sortField, setSortField] = useState<SortField>("flavorName");
+  const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
+
+  const handleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortDirection(sortDirection === "asc" ? "desc" : "asc");
+    } else {
+      setSortField(field);
+      setSortDirection("asc");
+    }
+  };
+
+  const SortIcon = ({ field }: { field: SortField }) => {
+    if (sortField !== field) return <span className="text-muted-foreground ml-1">↕</span>;
+    return <span className="ml-1">{sortDirection === "asc" ? "↑" : "↓"}</span>;
+  };
+
+  const sortedItems = useMemo(() => {
+    return [...items].sort((a, b) => {
+      let aVal: any;
+      let bVal: any;
+
+      switch (sortField) {
+        case "flavorName":
+          aVal = a.flavorName;
+          bVal = b.flavorName;
+          break;
+        case "totalIn":
+          aVal = a.totalIn;
+          bVal = b.totalIn;
+          break;
+        case "totalOut":
+          aVal = a.totalOut;
+          bVal = b.totalOut;
+          break;
+        case "totalKg":
+          aVal = a.totalKg;
+          bVal = b.totalKg;
+          break;
+        case "baldes":
+          aVal = a.countIn - a.countOut;
+          bVal = b.countIn - b.countOut;
+          break;
+        case "priceIn":
+          aVal = a.totalIn * (a.averagePricePerKgIn || 0);
+          bVal = b.totalIn * (b.averagePricePerKgIn || 0);
+          break;
+        case "priceOut":
+          aVal = a.totalOut * (a.averagePricePerKgOut || 0);
+          bVal = b.totalOut * (b.averagePricePerKgOut || 0);
+          break;
+        case "lastUpdated":
+          aVal = new Date(a.lastUpdated).getTime();
+          bVal = new Date(b.lastUpdated).getTime();
+          break;
+        default:
+          aVal = a.flavorName;
+          bVal = b.flavorName;
+      }
+
+      if (aVal == null) return 1;
+      if (bVal == null) return -1;
+
+      if (aVal < bVal) return sortDirection === "asc" ? -1 : 1;
+      if (aVal > bVal) return sortDirection === "asc" ? 1 : -1;
+      return 0;
+    });
+  }, [items, sortField, sortDirection]);
   return (
     <div className="rounded-lg border border-border overflow-hidden">
       <div className="max-h-[calc(100vh-520px)] lg:max-h-[calc(100vh-300px)] overflow-auto">
         <Table>
           <TableHeader className="sticky top-0 z-10 bg-card">
             <TableRow>
-              <TableHead className="sticky top-0 bg-card">Gusto</TableHead>
-              <TableHead className="sticky top-0 bg-card">Entrada</TableHead>
-              <TableHead className="sticky top-0 bg-card">Salida</TableHead>
-              <TableHead className="sticky top-0 bg-card">Stock Disponible</TableHead>
-              <TableHead className="sticky top-0 bg-card">Baldes</TableHead>
-              <TableHead className="sticky top-0 bg-card">Total $ Entrada</TableHead>
-              <TableHead className="sticky top-0 bg-card">Total $ Salida</TableHead>
-              <TableHead className="sticky top-0 bg-card">Última Actualización</TableHead>
+              <TableHead 
+                className="sticky top-0 bg-card cursor-pointer hover:bg-accent"
+                onClick={() => handleSort("flavorName")}
+              >
+                Gusto<SortIcon field="flavorName" />
+              </TableHead>
+              <TableHead 
+                className="sticky top-0 bg-card cursor-pointer hover:bg-accent"
+                onClick={() => handleSort("totalIn")}
+              >
+                Entrada<SortIcon field="totalIn" />
+              </TableHead>
+              <TableHead 
+                className="sticky top-0 bg-card cursor-pointer hover:bg-accent"
+                onClick={() => handleSort("totalOut")}
+              >
+                Salida<SortIcon field="totalOut" />
+              </TableHead>
+              <TableHead 
+                className="sticky top-0 bg-card cursor-pointer hover:bg-accent"
+                onClick={() => handleSort("totalKg")}
+              >
+                Stock Disponible<SortIcon field="totalKg" />
+              </TableHead>
+              <TableHead 
+                className="sticky top-0 bg-card cursor-pointer hover:bg-accent"
+                onClick={() => handleSort("baldes")}
+              >
+                Baldes<SortIcon field="baldes" />
+              </TableHead>
+              <TableHead 
+                className="sticky top-0 bg-card cursor-pointer hover:bg-accent"
+                onClick={() => handleSort("priceIn")}
+              >
+                Total $ Entrada<SortIcon field="priceIn" />
+              </TableHead>
+              <TableHead 
+                className="sticky top-0 bg-card cursor-pointer hover:bg-accent"
+                onClick={() => handleSort("priceOut")}
+              >
+                Total $ Salida<SortIcon field="priceOut" />
+              </TableHead>
+              <TableHead 
+                className="sticky top-0 bg-card cursor-pointer hover:bg-accent"
+                onClick={() => handleSort("lastUpdated")}
+              >
+                Última Actualización<SortIcon field="lastUpdated" />
+              </TableHead>
               <TableHead className="sticky top-0 bg-card">Acciones</TableHead>
             </TableRow>
           </TableHeader>
 
           <TableBody>
-            {items.map(item => {
+            {sortedItems.map(item => {
               // Usar contadores de baldes directamente (1 escaneo = 1 balde)
               const baldesIn = item.countIn;
               const baldesOut = item.countOut;
