@@ -698,3 +698,37 @@ export async function deleteMatchingInflows(clientMovements: ClientMovement[]): 
 
   return deletedCount;
 }
+
+export async function getStockForFlavor(flavorName: string): Promise<{ available: number; entrada: number; salida: number }> {
+  // Obtener entradas
+  const { data: allIn } = await supabase
+    .from('movements')
+    .select('*')
+    .eq('flow', 'in')
+    .eq('flavor_name', flavorName)
+    .eq('status', 'ok');
+
+  // Obtener salidas generales
+  const { data: allOut } = await supabase
+    .from('movements')
+    .select('*')
+    .eq('flow', 'out')
+    .eq('flavor_name', flavorName)
+    .eq('status', 'ok');
+
+  // Obtener salidas de clientes
+  const { data: clientOut } = await supabase
+    .from('client_movements')
+    .select('*')
+    .eq('flow', 'out')
+    .eq('flavor_name', flavorName);
+
+  const entrada = (allIn || []).length;
+  const salidaGeneral = (allOut || []).length;
+  const salidaClientes = (clientOut || []).length;
+  const salida = salidaGeneral + salidaClientes;
+  const available = entrada - salida;
+
+  return { available, entrada, salida };
+}
+

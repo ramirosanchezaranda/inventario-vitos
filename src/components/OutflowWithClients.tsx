@@ -555,8 +555,16 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
 
       pdf.save(`cliente_${selectedClient.name}_${new Date().toISOString().split('T')[0]}.pdf`);
       
-      // Eliminar movimientos de entrada que coincidan por precio o kilo
-      const deletedInflows = await deleteMatchingInflows(clientMovements);
+      console.log('Exportando PDF para cliente:', selectedClient.id, selectedClient.name);
+      console.log('Movimientos del cliente a eliminar:', clientMovements.length);
+      
+      // Eliminar todos los movimientos del cliente de la base de datos
+      const deletedClientMovs = await deleteAllClientMovements(selectedClient.id);
+      console.log('Movimientos del cliente eliminados:', deletedClientMovs);
+      
+      // Recargar datos de clientes y movimientos
+      const updatedClients = await listClients();
+      setClients(updatedClients);
       
       // Limpiar la vista del cliente (deseleccionar)
       setSelectedClient(null);
@@ -567,13 +575,11 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
       }
       
       toast("PDF exportado y cliente reseteado", {
-        description: deletedInflows > 0 
-          ? `${deletedInflows} registros eliminados de entrada. Los datos quedan en Control Mensual.` 
-          : "PDF generado. Los datos quedan en Control Mensual."
+        description: `${deletedClientMovs} ventas del cliente eliminadas`
       });
     } catch (e) {
       toast("Error al exportar PDF");
-      console.error(e);
+      console.error('Error en exportación:', e);
     } finally {
       setIsLoading(false);
     }

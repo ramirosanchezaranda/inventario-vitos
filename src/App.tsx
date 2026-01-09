@@ -12,7 +12,7 @@ import ThemeToggle from "./components/ThemeToggle";
 import { Alert, AlertDescription, AlertTitle } from "./components/ui/alert";
 
 import type { Flavor, Movement, Flow, StockItem, Client, ClientMovement } from "./lib/types";
-import { deleteFlavorMovements, exportPdfData, getStock, insertMovement, listFlavors, listMovements, seedFlavorsIfEmpty, setFlavorPricePerKg, voidMovement, insertClientMovement, voidClientMovement, listClients, listAllClientMovements, migrateOrphanOutflowsToClient } from "./lib/db";
+import { deleteFlavorMovements, exportPdfData, getStock, insertMovement, listFlavors, listMovements, seedFlavorsIfEmpty, setFlavorPricePerKg, voidMovement, insertClientMovement, voidClientMovement, listClients, listAllClientMovements, migrateOrphanOutflowsToClient, getStockForFlavor } from "./lib/db";
 import { parseScan } from "./lib/scan";
 import jsPDF from "jspdf";
 import { supabase } from "./lib/supabase";
@@ -196,6 +196,52 @@ export default function App() {
     if (!selectedFlavor) return;
     setFlavors(prev => prev.map(f => f.name === selectedFlavor ? { ...f, pricePerKg: v } : f));
     await setFlavorPricePerKg(selectedFlavor, v);
+  }
+
+  // FUNCIÓN TEMPORAL PARA RESTAURAR STOCK
+  async function restoreNegativeStock() {
+    try {
+      const stock = await getStock();
+      const negativeFlavors = stock.filter(item => (item.countIn - item.countOut) < 0);
+      
+      if (negativeFlavors.length === 0) {
+        toast("No hay gustos en negativo");
+        return;
+      }
+
+      let totalAdded = 0;
+      for (const item of negativeFlavors) {
+        const deficit = Math.abs(item.countIn - item.countOut);
+        const flavor = flavors.find(f => f.name === item.flavorName);
+        const pricePerKg = flavor?.pricePerKg || 9500;
+        const plu = flavor?.plu || '000000';
+        
+        for (let i = 0; i < deficit; i++) {
+          const weightKg = 6.5;
+          const barcode = generateBarcode(plu, weightKg);
+          
+          await insertMovement({
+            flow: 'in',
+            flavorName: item.flavorName,
+            barcode: barcode || `RESTORE-${Date.now()}-${i}`,
+            raw: barcode || '',
+            weightKg: weightKg,
+            pricePerKg: pricePerKg,
+            total: Math.round(weightKg * pricePerKg),
+            status: 'ok'
+          });
+          totalAdded++;
+        }
+      }
+
+      await refresh();
+      toast(`Stock restaurado`, { 
+        description: `Se agregaron ${totalAdded} baldes para ${negativeFlavors.length} gustos` 
+      });
+    } catch (e) {
+      console.error(e);
+      toast("Error al restaurar stock");
+    }
   }
 
   async function addManually() {
@@ -444,6 +490,20 @@ export default function App() {
             ? Math.round(parsed.weightKg * currentPricePerKg)
             : null;
 
+          // Validar stock solo para salidas
+          if (ticketFlow === "out") {
+            const stockInfo = await getStockForFlavor(effectiveFlavor);
+            if (stockInfo.available <= 0) {
+              setUiState("error");
+              setMessage(`Stock insuficiente para ${effectiveFlavor}. Disponible: ${stockInfo.available} baldes`);
+              toast("Stock insuficiente", { 
+                description: `${effectiveFlavor}: ${stockInfo.entrada} entradas - ${stockInfo.salida} salidas = ${stockInfo.available} disponibles` 
+              });
+              scanBufferRef.current = "";
+              return;
+            }
+          }
+
           let saved;
 
           // Si hay cliente seleccionado en salida, guardar en client_movements
@@ -667,7 +727,16 @@ export default function App() {
           <div className="text-lg font-semibold">Helado Scan</div>
           <div className="text-xs text-muted-foreground">Elegí gusto → escaneá → se guarda</div>
         </div>
-        <ThemeToggle />
+        <div className="flex gap-2 items-center">
+          <Button 
+            variant="danger" 
+            size="sm"
+            onClick={restoreNegativeStock}
+          >
+            🔧 Restaurar Stock
+          </Button>
+          <ThemeToggle />
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-[400px_1fr] gap-4 items-start">
