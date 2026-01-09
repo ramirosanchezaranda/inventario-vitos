@@ -2,6 +2,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { Badge } from "./ui/badge";
 import { Input } from "./ui/input";
 import { Button } from "./ui/button";
+import { useState } from "react";
 
 type Props = {
   state: "idle" | "armed" | "saved" | "error";
@@ -20,10 +21,17 @@ type Props = {
 };
 
 export default function TicketCard(p: Props) {
+  const [isEditing, setIsEditing] = useState(false);
+
   const label =
     p.state === "idle" ? "IDLE" :
     p.state === "armed" ? "ARMED" :
     p.state === "saved" ? "SAVED" : "ERROR";
+
+  const handleManualAdd = () => {
+    p.onManualAdd();
+    setIsEditing(false); // Volver a modo lectura después de agregar
+  };
 
   return (
     <Card className="h-full">
@@ -64,7 +72,10 @@ export default function TicketCard(p: Props) {
                 placeholder="Ej: 5.250"
                 aria-label="Peso en kg"
                 value={p.weightKg ?? ""}
+                readOnly={!isEditing}
+                className={!isEditing ? "bg-muted cursor-default" : ""}
                 onChange={(e) => {
+                  if (!isEditing) return;
                   const val = e.target.value.replace(/[^\d.]/g, "");
                   const n = parseFloat(val);
                   const weight = Number.isFinite(n) && n > 0 ? n : null;
@@ -88,7 +99,10 @@ export default function TicketCard(p: Props) {
                 placeholder="Ej: 9500"
                 aria-label="Precio por kilo"
                 value={p.pricePerKg ?? ""}
+                readOnly={!isEditing}
+                className={!isEditing ? "bg-muted cursor-default" : ""}
                 onChange={(e) => {
+                  if (!isEditing) return;
                   const n = Number(String(e.target.value).replace(/[^\d]/g, ""));
                   p.onPriceChange(Number.isFinite(n) && n > 0 ? n : null);
                 }}
@@ -102,7 +116,10 @@ export default function TicketCard(p: Props) {
                 placeholder="Ej: 49875"
                 aria-label="Total"
                 value={p.total ?? ""}
+                readOnly={!isEditing}
+                className={!isEditing ? "bg-muted cursor-default" : ""}
                 onChange={(e) => {
+                  if (!isEditing) return;
                   const n = Number(String(e.target.value).replace(/[^\d]/g, ""));
                   const total = Number.isFinite(n) && n > 0 ? n : null;
                   p.onTotalChange(total);
@@ -124,18 +141,28 @@ export default function TicketCard(p: Props) {
             <div className="font-mono text-sm break-all bg-muted p-2 rounded">{p.barcode ?? "—"}</div>
           </div>
 
-          {p.flavorName && p.weightKg && p.pricePerKg && (
-            <div className="pt-3">
+          <div className="pt-3">
+            {isEditing ? (
               <Button
                 variant="success"
                 size="lg"
-                onClick={p.onManualAdd}
+                onClick={handleManualAdd}
                 className="w-full"
+                disabled={!p.flavorName || !p.weightKg || !p.pricePerKg}
               >
                 Agregar Manualmente
               </Button>
-            </div>
-          )}
+            ) : (
+              <Button
+                variant="secondary"
+                size="lg"
+                onClick={() => setIsEditing(true)}
+                className="w-full"
+              >
+                Editar
+              </Button>
+            )}
+          </div>
         </div>
 
         {p.message ? (
