@@ -2,6 +2,8 @@ import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { Button } from "./ui/button";
 import type { Movement, Client, ClientMovement } from "../lib/types";
+import { voidMovement, insertMovement } from "../lib/db";
+import { toast } from "./ui/sonner";
 
 type Props = {
   movements: Movement[];
@@ -29,10 +31,57 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [stats, setStats] = useState<MonthlyStats | null>(null);
   const [expandedClients, setExpandedClients] = useState<Set<string>>(new Set());
+  const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
     calculateStats();
   }, [selectedMonth, selectedYear, movements, clients, clientMovements]);
+
+  async function handleMoveToFlow(movement: Movement, newFlow: "in" | "out") {
+    setIsLoading(true);
+    try {
+      // Eliminar el movimiento actual
+      await voidMovement(movement.id);
+      
+      // Crear un nuevo movimiento con el flow cambiado
+      await insertMovement({
+        flow: newFlow,
+        flavorName: movement.flavorName,
+        barcode: movement.barcode,
+        raw: movement.raw,
+        weightKg: movement.weightKg,
+        pricePerKg: movement.pricePerKg,
+        total: movement.total,
+        status: "ok"
+      });
+
+      toast(`Movido a ${newFlow === "in" ? "Entrada" : "Salida"}`, {
+        description: `${movement.flavorName} - ${movement.weightKg?.toFixed(3)} kg`
+      });
+
+      // Recargar stats
+      calculateStats();
+    } catch (e) {
+      toast("Error al mover el registro");
+      console.error(e);
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  async function handleDeleteMovement(movementId: string) {
+    setIsLoading(true);
+    try {
+      await voidMovement(movementId);
+      toast("Registro eliminado");
+      calculateStats();
+    } catch (e) {
+      toast("Error al eliminar");
+      console.error(e);
+    } finally {
+      setIsLoading(false);
+    }
+  }
 
   function calculateStats() {
     const monthMovements = movements.filter(m => {
@@ -483,11 +532,48 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
                                 </div>
                                 
                                 {/* Lista de movimientos del día */}
-                                <div className="space-y-1 text-xs text-muted-foreground pl-4">
+                                <div className="space-y-2 pl-4">
                                   {day.movements.map((m, idx) => (
-                                    <div key={idx} className="flex justify-between">
-                                      <span>{m.flavorName}</span>
-                                      <span>{m.weightKg?.toFixed(3)} kg • ${m.total?.toLocaleString()}</span>
+                                    <div key={idx} className="flex justify-between items-center bg-card rounded p-2">
+                                      <div className="flex-1">
+                                        <div className="text-sm font-medium">{m.flavorName}</div>
+                                        <div className="text-xs text-muted-foreground">
+                                          {m.weightKg?.toFixed(3)} kg • ${m.total?.toLocaleString()}
+                                        </div>
+                                      </div>
+                                      
+                                      {/* Botones de acción solo para "Sin cliente" */}
+                                      {client.clientName === "⚠️ Sin cliente" && (
+                                        <div className="flex gap-2">
+                                          <Button
+                                            size="sm"
+                                            variant="success"
+                                            onClick={() => handleMoveToFlow(m as Movement, "in")}
+                                            disabled={isLoading}
+                                            title="Mover a Entrada"
+                                          >
+                                            ← Entrada
+                                          </Button>
+                                          <Button
+                                            size="sm"
+                                            variant="secondary"
+                                            onClick={() => handleMoveToFlow(m as Movement, "out")}
+                                            disabled={isLoading}
+                                            title="Mantener en Salida"
+                                          >
+                                            Salida →
+                                          </Button>
+                                          <Button
+                                            size="sm"
+                                            variant="danger"
+                                            onClick={() => handleDeleteMovement(m.id)}
+                                            disabled={isLoading}
+                                            title="Eliminar"
+                                          >
+                                            🗑️
+                                          </Button>
+                                        </div>
+                                      )}
                                     </div>
                                   ))}
                                 </div>

@@ -558,8 +558,18 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
       // Eliminar movimientos de entrada que coincidan por precio o kilo
       const deletedInflows = await deleteMatchingInflows(clientMovements);
       
-      toast("PDF exportado exitosamente", {
-        description: deletedInflows > 0 ? `${deletedInflows} registros eliminados de entrada` : "PDF generado"
+      // Limpiar la vista del cliente (deseleccionar)
+      setSelectedClient(null);
+      setClientMovements([]);
+      setClientStockData([]);
+      if (onClientSelect) {
+        onClientSelect(null);
+      }
+      
+      toast("PDF exportado y cliente reseteado", {
+        description: deletedInflows > 0 
+          ? `${deletedInflows} registros eliminados de entrada. Los datos quedan en Control Mensual.` 
+          : "PDF generado. Los datos quedan en Control Mensual."
       });
     } catch (e) {
       toast("Error al exportar PDF");

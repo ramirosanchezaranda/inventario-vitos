@@ -428,6 +428,15 @@ export default function App() {
             : null;
           setTicketTotal(totalPreview);
           setPendingScan({ raw: parsed.raw, barcode: parsed.barcode, weightKg: parsed.weightKg });
+        } else if (flow === "out" && !selectedOutflowClient) {
+          // Verificar que hay cliente seleccionado en salida
+          setUiState("error");
+          setMessage("Seleccioná un cliente antes de escanear en Salida.");
+          toast("Falta cliente", { description: "Debés seleccionar un cliente antes de escanear en Salida." });
+          setShowClientAlert(true);
+          // Limpiar el buffer
+          scanBufferRef.current = "";
+          return;
         } else {
           // Auto-confirmar ticket con sabor detectado
           const currentPricePerKg = flavors.find(f => f.name === effectiveFlavor)?.pricePerKg ?? ticketPricePerKg;
