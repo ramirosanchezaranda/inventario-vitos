@@ -16,7 +16,9 @@ import {
   voidClientMovement,
   deleteClientFlavorMovements,
   deleteAllClientMovements,
-  deleteMatchingInflows
+  deleteMatchingInflows,
+  createPdfExportAudit,
+  updateClientMovementPrice
 } from "../lib/db";
 import { fmtTime } from "../lib/utils";
 import jsPDF from "jspdf";
@@ -52,6 +54,10 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
   const [editingClientId, setEditingClientId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  
+  // Estados para edición de precio
+  const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
+  const [editingPriceValue, setEditingPriceValue] = useState<string>("");
   
   // Estados de ordenamiento para tabla de gustos
   const [sortField, setSortField] = useState<SortField>("flavorName");
@@ -331,6 +337,22 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
     }
   }
 
+  async function handleUpdatePrice(movementId: string, newPricePerKg: number) {
+    try {
+      setIsLoading(true);
+      await updateClientMovementPrice(movementId, newPricePerKg);
+      if (selectedClient) {
+        await refreshClientData(selectedClient.id);
+      }
+      toast("Precio actualizado");
+    } catch (e) {
+      toast("Error al actualizar precio");
+      console.error(e);
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
   async function handleDeleteFlavorMovements(flavorName: string) {
     if (!selectedClient) return;
     if (!confirm(`¿Eliminar todos los movimientos de "${flavorName}" para este cliente?`)) return;
@@ -485,7 +507,7 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
 
       // Tabla
       pdf.setFontSize(9);
-      const columns = ["Hora", "Gusto", "Kg", "$/kg", "Total", "Código"];
+      const columns = ["Hora", "Gusto", "Kg", "$/kg", "Total", "Baldes"];
       const colWidths = [20, 60, 15, 15, 15, 40];
       let startX = margin;
 
@@ -524,7 +546,7 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
         startX += colWidths[3]!;
         pdf.text(m.total ? `$${m.total}` : "—", startX, y);
         startX += colWidths[4]!;
-        pdf.text(m.barcode.substring(0, 15), startX, y);
+        pdf.text("1", startX, y);
 
         y += lineHeight;
       }
@@ -558,15 +580,26 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
       console.log('Exportando PDF para cliente:', selectedClient.id, selectedClient.name);
       console.log('Movimientos del cliente a eliminar:', clientMovements.length);
       
-      // Eliminar todos los movimientos del cliente de la base de datos
+      // PASO 1: Obtener los movimientos antes de eliminarlos (para auditoría)
+      const clientMovementsToExport = clientMovements;
+      
+      // PASO 2: Eliminar baldes coincidentes de ENTRADA y SALIDA
+      const deletedInflows = await deleteMatchingInflows(clientMovementsToExport);
+      console.log('Baldes de entrada coincidentes eliminados:', deletedInflows.length);
+      
+      // PASO 3: Crear registro de auditoría (para poder recuperar en caso de error)
+      await createPdfExportAudit(selectedClient.id, clientMovementsToExport, deletedInflows);
+      console.log('Auditoría registrada - Exportación reversible');
+      
+      // PASO 4: Eliminar todos los movimientos del cliente de la base de datos
       const deletedClientMovs = await deleteAllClientMovements(selectedClient.id);
       console.log('Movimientos del cliente eliminados:', deletedClientMovs);
       
-      // Recargar datos de clientes y movimientos
+      // PASO 5: Recargar datos de clientes y movimientos
       const updatedClients = await listClients();
       setClients(updatedClients);
       
-      // Limpiar la vista del cliente (deseleccionar)
+      // PASO 6: Limpiar la vista del cliente (deseleccionar)
       setSelectedClient(null);
       setClientMovements([]);
       setClientStockData([]);
@@ -574,8 +607,8 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
         onClientSelect(null);
       }
       
-      toast("PDF exportado y cliente reseteado", {
-        description: `${deletedClientMovs} ventas del cliente eliminadas`
+      toast("PDF exportado y reconciliación completada", {
+        description: `${deletedClientMovs} ventas y ${deletedInflows.length} entradas coincidentes eliminadas (reversible)`
       });
     } catch (e) {
       toast("Error al exportar PDF");
@@ -823,28 +856,70 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
                           </TableRow>
 
                           {/* Filas de movimientos (solo si está expandido) */}
-                          {isExpanded && flavorMovements.map((m) => (
-                            <TableRow key={m.id} className="bg-card/50">
-                              <TableCell className="font-mono text-xs pl-8">
-                                {fmtTime(m.createdAt)}
-                              </TableCell>
-                              <TableCell className="text-right">
-                                {m.weightKg != null ? m.weightKg.toFixed(3) : "—"}
-                              </TableCell>
-                              <TableCell className="text-right">
-                                {m.pricePerKg != null ? `$${m.pricePerKg}` : "—"}
-                              </TableCell>
-                              <TableCell className="text-right">
-                                {m.total != null ? `$${m.total}` : "—"}
-                              </TableCell>
-                              <TableCell className="font-mono text-xs break-all text-sm text-muted-foreground">
-                                {m.barcode}
-                              </TableCell>
-                              <TableCell className="text-center">
-                                <Button
-                                  variant="danger"
-                                  size="sm"
-                                  onClick={(e) => {
+                          {isExpanded && flavorMovements.map((m) => {
+                            const isEditingPrice = editingPriceId === m.id;
+                            const isIncomplete = m.weightKg == null || m.pricePerKg == null;
+                            
+                            return (
+                              <TableRow 
+                                key={m.id} 
+                                className={`bg-card/50 ${isIncomplete ? 'bg-yellow-50 dark:bg-yellow-950 border-l-4 border-yellow-500' : ''}`}
+                              >
+                                <TableCell className="font-mono text-xs pl-8">
+                                  {fmtTime(m.createdAt)}
+                                </TableCell>
+                                <TableCell className="text-right">
+                                  {m.weightKg != null ? m.weightKg.toFixed(3) : <span className="text-yellow-600">—</span>}
+                                </TableCell>
+                                <TableCell className="text-right">
+                                  {isEditingPrice ? (
+                                    <div className="flex items-center gap-1 justify-end">
+                                      <span>$</span>
+                                      <Input
+                                        type="number"
+                                        value={editingPriceValue}
+                                        onChange={(e) => setEditingPriceValue(e.target.value)}
+                                        className="w-20 h-7 text-sm"
+                                        autoFocus
+                                        onKeyDown={async (e) => {
+                                          if (e.key === 'Enter') {
+                                            const newPrice = parseFloat(editingPriceValue);
+                                            if (!isNaN(newPrice) && newPrice > 0) {
+                                              await handleUpdatePrice(m.id, newPrice);
+                                              setEditingPriceId(null);
+                                            }
+                                          } else if (e.key === 'Escape') {
+                                            setEditingPriceId(null);
+                                          }
+                                        }}
+                                        onBlur={() => setEditingPriceId(null)}
+                                      />
+                                    </div>
+                                  ) : (
+                                    <span 
+                                      className={`cursor-pointer hover:bg-accent px-1 rounded ${m.pricePerKg == null ? 'text-yellow-600' : ''}`}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setEditingPriceId(m.id);
+                                        setEditingPriceValue(m.pricePerKg?.toString() || '');
+                                      }}
+                                      title="Click para editar precio"
+                                    >
+                                      {m.pricePerKg != null ? `$${m.pricePerKg}` : <span className="text-yellow-600 underline">— editar</span>}
+                                    </span>
+                                  )}
+                                </TableCell>
+                                <TableCell className="text-right">
+                                  {m.total != null ? `$${m.total}` : <span className="text-yellow-600">—</span>}
+                                </TableCell>
+                                <TableCell className="font-mono text-xs text-muted-foreground">
+                                  1 balde
+                                </TableCell>
+                                <TableCell className="text-center">
+                                  <Button
+                                    variant="danger"
+                                    size="sm"
+                                    onClick={(e) => {
                                     e.stopPropagation();
                                     handleVoidMovement(m.id);
                                   }}
@@ -854,7 +929,8 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
                                 </Button>
                               </TableCell>
                             </TableRow>
-                          ))}
+                          );
+                          })}
                         </>
                       );
                     })

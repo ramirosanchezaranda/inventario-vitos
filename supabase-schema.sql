@@ -115,3 +115,32 @@ CREATE POLICY "Permitir actualización pública de client_movements" ON client_m
 
 CREATE POLICY "Permitir eliminación pública de client_movements" ON client_movements
   FOR DELETE USING (true);
+-- Crear tabla de auditoría de exportaciones de PDF
+CREATE TABLE IF NOT EXISTS pdf_exports_audit (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  client_id UUID NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  exported_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  exported_movements JSONB NOT NULL,
+  deleted_inflows JSONB NOT NULL,
+  revertible BOOLEAN NOT NULL DEFAULT true
+);
+
+-- Crear índices para auditoría
+CREATE INDEX IF NOT EXISTS idx_pdf_exports_client_id ON pdf_exports_audit(client_id);
+CREATE INDEX IF NOT EXISTS idx_pdf_exports_exported_at ON pdf_exports_audit(exported_at DESC);
+
+-- Habilitar RLS para auditoría
+ALTER TABLE pdf_exports_audit ENABLE ROW LEVEL SECURITY;
+
+-- Políticas de acceso para auditoría
+CREATE POLICY "Permitir lectura pública de pdf_exports_audit" ON pdf_exports_audit
+  FOR SELECT USING (true);
+
+CREATE POLICY "Permitir inserción pública de pdf_exports_audit" ON pdf_exports_audit
+  FOR INSERT WITH CHECK (true);
+
+CREATE POLICY "Permitir actualización pública de pdf_exports_audit" ON pdf_exports_audit
+  FOR UPDATE USING (true);
+
+CREATE POLICY "Permitir eliminación pública de pdf_exports_audit" ON pdf_exports_audit
+  FOR DELETE USING (true);

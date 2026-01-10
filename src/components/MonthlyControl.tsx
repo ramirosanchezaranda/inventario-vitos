@@ -2,13 +2,27 @@ import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { Button } from "./ui/button";
 import type { Movement, Client, ClientMovement } from "../lib/types";
-import { voidMovement, insertMovement } from "../lib/db";
+import { voidMovement, insertMovement, listPdfExports, revertPdfExport } from "../lib/db";
 import { toast } from "./ui/sonner";
 
 type Props = {
   movements: Movement[];
   clients: Client[];
   clientMovements: ClientMovement[];
+};
+
+type ExportedSale = {
+  exportId: string;
+  exportedAt: string;
+  isReverted: boolean;
+  movements: {
+    flavorName: string;
+    barcode: string;
+    weightKg: number;
+    pricePerKg: number;
+    total: number;
+  }[];
+  total: { baldes: number; kg: number; revenue: number };
 };
 
 type MonthlyStats = {
@@ -21,9 +35,19 @@ type MonthlyStats = {
   dailyData: { day: number; in: number; out: number }[];
   clientStats: { 
     clientName: string; 
+    clientId?: string;
     dailyMovements: { date: string; movements: ClientMovement[] }[];
     total: { baldes: number; kg: number; revenue: number };
   }[];
+  clientSales: {
+    clientName: string;
+    clientId: string;
+    exports: ExportedSale[];
+    pendingMovements: ClientMovement[];
+    totalExported: { baldes: number; kg: number; revenue: number };
+    totalPending: { baldes: number; kg: number; revenue: number };
+  }[];
+  pdfExports?: { [clientId: string]: any[] };
 };
 
 export default function MonthlyControl({ movements, clients, clientMovements }: Props) {
@@ -32,10 +56,56 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
   const [stats, setStats] = useState<MonthlyStats | null>(null);
   const [expandedClients, setExpandedClients] = useState<Set<string>>(new Set());
   const [isLoading, setIsLoading] = useState(false);
+  const [pdfExports, setPdfExports] = useState<{ [clientId: string]: any[] }>({});
 
   useEffect(() => {
     calculateStats();
-  }, [selectedMonth, selectedYear, movements, clients, clientMovements]);
+  }, [selectedMonth, selectedYear, movements, clients, clientMovements, pdfExports]);
+
+  useEffect(() => {
+    // Cargar exports de PDF para todos los clientes
+    loadPdfExports();
+  }, [clients]);
+
+  async function loadPdfExports() {
+    try {
+      const exportsMap: { [clientId: string]: any[] } = {};
+      
+      for (const client of clients) {
+        const exports = await listPdfExports(client.id);
+        if (exports.length > 0) {
+          exportsMap[client.id] = exports;
+        }
+      }
+      
+      setPdfExports(exportsMap);
+    } catch (e) {
+      console.error('Error al cargar exports de PDF:', e);
+    }
+  }
+
+  async function handleRevertPdfExport(auditId: string, clientId: string) {
+    if (!confirm('¿Recuperar esta exportación de PDF? Los baldes volverán a estar disponibles.')) {
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      await revertPdfExport(auditId);
+      toast("Exportación revertida", {
+        description: "Los baldes han sido recuperados exitosamente"
+      });
+      
+      // Recargar exports y stats
+      await loadPdfExports();
+      calculateStats();
+    } catch (e) {
+      toast("Error al revertir exportación");
+      console.error(e);
+    } finally {
+      setIsLoading(false);
+    }
+  }
 
   async function handleMoveToFlow(movement: Movement, newFlow: "in" | "out") {
     setIsLoading(true);
@@ -217,6 +287,7 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
 
       clientStats.push({
         clientName: client.name,
+        clientId: client.id,
         dailyMovements,
         total
       });
@@ -224,6 +295,83 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
 
     // Ordenar clientes por mayor facturación
     clientStats.sort((a, b) => b.total.revenue - a.total.revenue);
+
+    // Calcular ventas exportadas por cliente desde pdf_exports_audit
+    const clientSales: MonthlyStats['clientSales'] = [];
+
+    clients.forEach(client => {
+      const clientExports = pdfExports[client.id] || [];
+      
+      // Filtrar exports del mes seleccionado que no estén revertidos
+      const monthExports = clientExports.filter(exp => {
+        const date = new Date(exp.exported_at);
+        return date.getMonth() === selectedMonth 
+          && date.getFullYear() === selectedYear
+          && !exp.is_reverted;
+      });
+
+      // Movimientos pendientes (aún no exportados)
+      const pendingMovements = clientMovements.filter(m => {
+        const date = new Date(m.createdAt);
+        return date.getMonth() === selectedMonth 
+          && date.getFullYear() === selectedYear
+          && m.clientId === client.id
+          && m.flow === 'out';
+      });
+
+      // Convertir exports a ExportedSale
+      const exports: ExportedSale[] = monthExports.map(exp => {
+        const movements = exp.exported_movements || [];
+        return {
+          exportId: exp.id,
+          exportedAt: exp.exported_at,
+          isReverted: exp.is_reverted,
+          movements: movements.map((m: any) => ({
+            flavorName: m.flavorName || m.flavor_name,
+            barcode: m.barcode,
+            weightKg: m.weightKg || m.weight_kg || 0,
+            pricePerKg: m.pricePerKg || m.price_per_kg || 0,
+            total: m.total || 0
+          })),
+          total: {
+            baldes: movements.length,
+            kg: movements.reduce((sum: number, m: any) => sum + (m.weightKg || m.weight_kg || 0), 0),
+            revenue: movements.reduce((sum: number, m: any) => sum + (m.total || 0), 0)
+          }
+        };
+      });
+
+      // Calcular totales
+      const totalExported = {
+        baldes: exports.reduce((sum, e) => sum + e.total.baldes, 0),
+        kg: exports.reduce((sum, e) => sum + e.total.kg, 0),
+        revenue: exports.reduce((sum, e) => sum + e.total.revenue, 0)
+      };
+
+      const totalPending = {
+        baldes: pendingMovements.length,
+        kg: pendingMovements.reduce((sum, m) => sum + (m.weightKg || 0), 0),
+        revenue: pendingMovements.reduce((sum, m) => sum + (m.total || 0), 0)
+      };
+
+      // Solo agregar si tiene exports o pendientes
+      if (exports.length > 0 || pendingMovements.length > 0) {
+        clientSales.push({
+          clientName: client.name,
+          clientId: client.id,
+          exports,
+          pendingMovements,
+          totalExported,
+          totalPending
+        });
+      }
+    });
+
+    // Ordenar por mayor facturación total (exportado + pendiente)
+    clientSales.sort((a, b) => 
+      (b.totalExported.revenue + b.totalPending.revenue) - 
+      (a.totalExported.revenue + a.totalPending.revenue)
+    );
 
     // Agregar baldes "Sin cliente" si existen
     if (outMovements.length > 0) {
@@ -270,7 +418,8 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
       totalRevenue,
       topFlavors,
       dailyData,
-      clientStats
+      clientStats,
+      clientSales
     });
   }
 
@@ -450,29 +599,28 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
         </Card>
       </div>
 
-      {/* Ventas por Cliente con detalle diario */}
+      {/* Ventas por Cliente - Muestra ventas exportadas + pendientes */}
       <Card>
         <CardHeader>
           <CardTitle>👥 Ventas por Cliente</CardTitle>
         </CardHeader>
         <CardContent>
-          {!stats.clientStats || stats.clientStats.length === 0 ? (
+          {!stats.clientSales || stats.clientSales.length === 0 ? (
             <div className="text-muted-foreground text-center py-8">
               No hay ventas de clientes registradas este mes
             </div>
           ) : (
             <div className="space-y-3">
-              {stats.clientStats.map((client) => {
+              {stats.clientSales.map((client) => {
                 const isExpanded = expandedClients.has(client.clientName);
+                const totalBaldes = client.totalExported.baldes + client.totalPending.baldes;
+                const totalKg = client.totalExported.kg + client.totalPending.kg;
+                const totalRevenue = client.totalExported.revenue + client.totalPending.revenue;
                 
                 return (
                   <div 
                     key={client.clientName} 
-                    className={`border rounded-lg overflow-hidden ${
-                      client.clientName === "⚠️ Sin cliente" 
-                        ? "bg-yellow-50 dark:bg-yellow-950 border-yellow-400 dark:border-yellow-600" 
-                        : ""
-                    }`}
+                    className="border rounded-lg overflow-hidden"
                   >
                     {/* Header del cliente (clickeable) */}
                     <div 
@@ -489,97 +637,121 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
                     >
                       <div className="flex items-center gap-3">
                         <span className="text-xl">{isExpanded ? "▼" : "▶"}</span>
-                        <h4 className={`font-bold text-lg ${
-                          client.clientName === "⚠️ Sin cliente" 
-                            ? "text-yellow-700 dark:text-yellow-300" 
-                            : ""
-                        }`}>
+                        <h4 className="font-bold text-lg">
                           {client.clientName}
                         </h4>
+                        {client.pendingMovements.length > 0 && (
+                          <span className="bg-yellow-500 text-white text-xs px-2 py-1 rounded-full">
+                            {client.pendingMovements.length} pendientes
+                          </span>
+                        )}
                       </div>
                       <div className="text-right">
                         <div className="text-sm text-muted-foreground">Total del mes</div>
                         <div className="flex gap-4 items-center">
-                          <span className="font-semibold">{client.total.baldes} baldes</span>
-                          <span className="font-semibold">{client.total.kg.toFixed(1)} kg</span>
+                          <span className="font-semibold">{totalBaldes} baldes</span>
+                          <span className="font-semibold">{totalKg.toFixed(1)} kg</span>
                           <span className="font-semibold text-green-600">
-                            ${client.total.revenue.toLocaleString()}
+                            ${totalRevenue.toLocaleString()}
                           </span>
                         </div>
                       </div>
                     </div>
 
-                    {/* Detalle por fecha (expandible) */}
+                    {/* Detalle expandible */}
                     {isExpanded && (
                       <div className="border-t bg-card/50">
-                        <div className="p-4 space-y-2">
-                          {client.dailyMovements.map((day) => {
-                            const dayBaldes = day.movements.length;
-                            const dayKg = day.movements.reduce((sum, m) => sum + (m.weightKg || 0), 0);
-                            const dayRevenue = day.movements.reduce((sum, m) => sum + (m.total || 0), 0);
-                            
-                            return (
-                              <div key={day.date} className="bg-accent rounded-lg p-3">
-                                <div className="flex justify-between items-center mb-2">
-                                  <div className="font-semibold text-sm">📅 {day.date}</div>
-                                  <div className="flex gap-4 text-sm">
-                                    <span>{dayBaldes} baldes</span>
-                                    <span>{dayKg.toFixed(1)} kg</span>
-                                    <span className="text-green-600 font-semibold">
-                                      ${dayRevenue.toLocaleString()}
-                                    </span>
-                                  </div>
-                                </div>
-                                
-                                {/* Lista de movimientos del día */}
-                                <div className="space-y-2 pl-4">
-                                  {day.movements.map((m, idx) => (
-                                    <div key={idx} className="flex justify-between items-center bg-card rounded p-2">
-                                      <div className="flex-1">
-                                        <div className="text-sm font-medium">{m.flavorName}</div>
-                                        <div className="text-xs text-muted-foreground">
-                                          {m.weightKg?.toFixed(3)} kg • ${m.total?.toLocaleString()}
-                                        </div>
-                                      </div>
-                                      
-                                      {/* Botones de acción solo para "Sin cliente" */}
-                                      {client.clientName === "⚠️ Sin cliente" && (
-                                        <div className="flex gap-2">
-                                          <Button
-                                            size="sm"
-                                            variant="success"
-                                            onClick={() => handleMoveToFlow(m as Movement, "in")}
-                                            disabled={isLoading}
-                                            title="Mover a Entrada"
-                                          >
-                                            ← Entrada
-                                          </Button>
-                                          <Button
-                                            size="sm"
-                                            variant="secondary"
-                                            onClick={() => handleMoveToFlow(m as Movement, "out")}
-                                            disabled={isLoading}
-                                            title="Mantener en Salida"
-                                          >
-                                            Salida →
-                                          </Button>
-                                          <Button
-                                            size="sm"
-                                            variant="danger"
-                                            onClick={() => handleDeleteMovement(m.id)}
-                                            disabled={isLoading}
-                                            title="Eliminar"
-                                          >
-                                            🗑️
-                                          </Button>
-                                        </div>
-                                      )}
-                                    </div>
-                                  ))}
-                                </div>
+                        <div className="p-4 space-y-4">
+                          
+                          {/* Movimientos pendientes (aún no exportados) */}
+                          {client.pendingMovements.length > 0 && (
+                            <div className="bg-yellow-50 dark:bg-yellow-950 border border-yellow-400 rounded-lg p-3">
+                              <div className="font-semibold text-yellow-700 dark:text-yellow-300 mb-2">
+                                ⏳ Pendientes de exportar ({client.pendingMovements.length} baldes)
                               </div>
-                            );
-                          })}
+                              <div className="space-y-1">
+                                {client.pendingMovements.map((m, idx) => (
+                                  <div key={idx} className="flex justify-between text-sm bg-white dark:bg-gray-800 rounded p-2">
+                                    <span>{m.flavorName}</span>
+                                    <span>{m.weightKg?.toFixed(3)} kg • ${m.total?.toLocaleString()}</span>
+                                  </div>
+                                ))}
+                              </div>
+                              <div className="mt-2 text-right text-sm font-semibold text-yellow-700 dark:text-yellow-300">
+                                Subtotal: ${client.totalPending.revenue.toLocaleString()}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Ventas exportadas (historial) */}
+                          {client.exports.length > 0 && (
+                            <div>
+                              <div className="font-semibold text-green-700 dark:text-green-300 mb-2">
+                                ✅ Ventas exportadas ({client.exports.length} exportaciones)
+                              </div>
+                              <div className="space-y-3">
+                                {client.exports.map((exp) => (
+                                  <div key={exp.exportId} className="bg-green-50 dark:bg-green-950 border border-green-400 rounded-lg p-3">
+                                    <div className="flex justify-between items-center mb-2">
+                                      <div className="font-semibold text-sm">
+                                        📅 {new Date(exp.exportedAt).toLocaleDateString('es-AR')} - {new Date(exp.exportedAt).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}
+                                      </div>
+                                      <div className="flex items-center gap-2">
+                                        <span className="text-sm">
+                                          {exp.total.baldes} baldes • {exp.total.kg.toFixed(1)} kg • 
+                                          <span className="text-green-600 font-semibold ml-1">
+                                            ${exp.total.revenue.toLocaleString()}
+                                          </span>
+                                        </span>
+                                        <Button
+                                          size="sm"
+                                          className="bg-orange-600 hover:bg-orange-700"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleRevertPdfExport(exp.exportId, client.clientId);
+                                          }}
+                                          disabled={isLoading}
+                                          title="Recuperar esta exportación"
+                                        >
+                                          ↩️ Recuperar
+                                        </Button>
+                                      </div>
+                                    </div>
+                                    
+                                    {/* Detalle de movimientos exportados */}
+                                    <div className="space-y-1 pl-4">
+                                      {exp.movements.map((m, idx) => (
+                                        <div key={idx} className="flex justify-between text-sm bg-white dark:bg-gray-800 rounded p-2">
+                                          <span>{m.flavorName}</span>
+                                          <span className="text-muted-foreground">
+                                            {m.weightKg?.toFixed(3)} kg • ${m.total?.toLocaleString()}
+                                          </span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Resumen del cliente */}
+                          <div className="border-t pt-3 mt-3">
+                            <div className="flex justify-between text-sm">
+                              <span>Total exportado:</span>
+                              <span className="font-semibold text-green-600">
+                                {client.totalExported.baldes} baldes • {client.totalExported.kg.toFixed(1)} kg • ${client.totalExported.revenue.toLocaleString()}
+                              </span>
+                            </div>
+                            {client.totalPending.baldes > 0 && (
+                              <div className="flex justify-between text-sm">
+                                <span>Pendiente:</span>
+                                <span className="font-semibold text-yellow-600">
+                                  {client.totalPending.baldes} baldes • {client.totalPending.kg.toFixed(1)} kg • ${client.totalPending.revenue.toLocaleString()}
+                                </span>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </div>
                     )}
@@ -590,6 +762,7 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
           )}
         </CardContent>
       </Card>
+
     </div>
   );
 }

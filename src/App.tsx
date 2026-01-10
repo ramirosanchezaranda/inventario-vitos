@@ -12,7 +12,7 @@ import ThemeToggle from "./components/ThemeToggle";
 import { Alert, AlertDescription, AlertTitle } from "./components/ui/alert";
 
 import type { Flavor, Movement, Flow, StockItem, Client, ClientMovement } from "./lib/types";
-import { deleteFlavorMovements, exportPdfData, getStock, insertMovement, listFlavors, listMovements, seedFlavorsIfEmpty, setFlavorPricePerKg, voidMovement, insertClientMovement, voidClientMovement, listClients, listAllClientMovements, migrateOrphanOutflowsToClient, getStockForFlavor } from "./lib/db";
+import { deleteFlavorMovements, exportPdfData, getStock, insertMovement, listFlavors, listMovements, seedFlavorsIfEmpty, setFlavorPricePerKg, voidMovement, insertClientMovement, voidClientMovement, listClients, listAllClientMovements, migrateOrphanOutflowsToClient, updateMovementPrice } from "./lib/db";
 import { parseScan } from "./lib/scan";
 import jsPDF from "jspdf";
 import { supabase } from "./lib/supabase";
@@ -198,52 +198,6 @@ export default function App() {
     await setFlavorPricePerKg(selectedFlavor, v);
   }
 
-  // FUNCIÓN TEMPORAL PARA RESTAURAR STOCK
-  async function restoreNegativeStock() {
-    try {
-      const stock = await getStock();
-      const negativeFlavors = stock.filter(item => (item.countIn - item.countOut) < 0);
-      
-      if (negativeFlavors.length === 0) {
-        toast("No hay gustos en negativo");
-        return;
-      }
-
-      let totalAdded = 0;
-      for (const item of negativeFlavors) {
-        const deficit = Math.abs(item.countIn - item.countOut);
-        const flavor = flavors.find(f => f.name === item.flavorName);
-        const pricePerKg = flavor?.pricePerKg || 9500;
-        const plu = flavor?.plu || '000000';
-        
-        for (let i = 0; i < deficit; i++) {
-          const weightKg = 6.5;
-          const barcode = generateBarcode(plu, weightKg);
-          
-          await insertMovement({
-            flow: 'in',
-            flavorName: item.flavorName,
-            barcode: barcode || `RESTORE-${Date.now()}-${i}`,
-            raw: barcode || '',
-            weightKg: weightKg,
-            pricePerKg: pricePerKg,
-            total: Math.round(weightKg * pricePerKg),
-            status: 'ok'
-          });
-          totalAdded++;
-        }
-      }
-
-      await refresh();
-      toast(`Stock restaurado`, { 
-        description: `Se agregaron ${totalAdded} baldes para ${negativeFlavors.length} gustos` 
-      });
-    } catch (e) {
-      console.error(e);
-      toast("Error al restaurar stock");
-    }
-  }
-
   async function addManually() {
     if (!selectedFlavor) {
       toast("Error", { description: "Seleccioná un gusto primero." });
@@ -265,6 +219,39 @@ export default function App() {
 
     // Si hay cliente seleccionado en salida, guardar en client_movements
     if (flow === "out" && selectedOutflowClient) {
+      // PASO 1: Verificar si el balde existe en ENTRADA
+      const { data: existingInflow, error: checkError } = await supabase
+        .from('movements')
+        .select('id')
+        .eq('flow', 'in')
+        .eq('barcode', barcode)
+        .eq('flavor_name', selectedFlavor)
+        .eq('status', 'ok')
+        .maybeSingle();
+
+      if (checkError) {
+        console.error('Error al verificar balde en entrada:', checkError);
+      }
+
+      // PASO 2: Si NO existe en entrada, agregarlo automáticamente
+      if (!existingInflow) {
+        console.log(`⚠️ Balde no existe en ENTRADA. Agregando automáticamente...`);
+        await insertMovement({
+          flow: 'in',
+          flavorName: selectedFlavor,
+          barcode,
+          raw: barcode,
+          weightKg: ticketWeightKg,
+          pricePerKg: ticketPricePerKg,
+          total,
+          status: 'ok'
+        });
+        toast("ℹ️ Balde agregado a entrada automáticamente", {
+          description: `${selectedFlavor} (${ticketWeightKg.toFixed(3)} kg) creado en entrada`
+        });
+      }
+
+      // PASO 3: Guardar en salida del cliente
       saved = await insertClientMovement(selectedOutflowClient.id, {
         flow: ticketFlow,
         flavorName: selectedFlavor,
@@ -490,24 +477,43 @@ export default function App() {
             ? Math.round(parsed.weightKg * currentPricePerKg)
             : null;
 
-          // Validar stock solo para salidas
-          if (ticketFlow === "out") {
-            const stockInfo = await getStockForFlavor(effectiveFlavor);
-            if (stockInfo.available <= 0) {
-              setUiState("error");
-              setMessage(`Stock insuficiente para ${effectiveFlavor}. Disponible: ${stockInfo.available} baldes`);
-              toast("Stock insuficiente", { 
-                description: `${effectiveFlavor}: ${stockInfo.entrada} entradas - ${stockInfo.salida} salidas = ${stockInfo.available} disponibles` 
-              });
-              scanBufferRef.current = "";
-              return;
-            }
-          }
-
           let saved;
 
           // Si hay cliente seleccionado en salida, guardar en client_movements
           if (flow === "out" && selectedOutflowClient) {
+            // PASO 1: Verificar si el balde existe en ENTRADA
+            const { data: existingInflow, error: checkError } = await supabase
+              .from('movements')
+              .select('id')
+              .eq('flow', 'in')
+              .eq('barcode', parsed.barcode)
+              .eq('flavor_name', effectiveFlavor)
+              .eq('status', 'ok')
+              .maybeSingle();
+
+            if (checkError) {
+              console.error('Error al verificar balde en entrada:', checkError);
+            }
+
+            // PASO 2: Si NO existe en entrada, agregarlo automáticamente
+            if (!existingInflow) {
+              console.log(`⚠️ Balde no existe en ENTRADA. Agregando automáticamente...`);
+              await insertMovement({
+                flow: 'in',
+                flavorName: effectiveFlavor,
+                barcode: parsed.barcode,
+                raw: parsed.raw,
+                weightKg: parsed.weightKg,
+                pricePerKg: currentPricePerKg,
+                total,
+                status: 'ok'
+              });
+              toast("ℹ️ Balde agregado a entrada", {
+                description: `${effectiveFlavor} (${parsed.weightKg?.toFixed(3) || '?'} kg) creado automáticamente`
+              });
+            }
+
+            // PASO 3: Guardar en salida del cliente
             saved = await insertClientMovement(selectedOutflowClient.id, {
               flow: ticketFlow,
               flavorName: effectiveFlavor,
@@ -571,6 +577,11 @@ export default function App() {
     const count = await deleteFlavorMovements(flavorName);
     await refresh();
     toast("Stock reseteado", { description: `${flavorName} vuelto a 0 (${count} movimientos eliminados).` });
+  }
+
+  async function onUpdatePrice(id: string, newPricePerKg: number) {
+    await updateMovementPrice(id, newPricePerKg);
+    await refresh();
   }
 
   async function onExport() {
@@ -728,13 +739,6 @@ export default function App() {
           <div className="text-xs text-muted-foreground">Elegí gusto → escaneá → se guarda</div>
         </div>
         <div className="flex gap-2 items-center">
-          <Button 
-            variant="danger" 
-            size="sm"
-            onClick={restoreNegativeStock}
-          >
-            🔧 Restaurar Stock
-          </Button>
           <ThemeToggle />
         </div>
       </div>
@@ -858,7 +862,7 @@ export default function App() {
               ) : flow === "out" ? (
                 <OutflowWithClients rows={rows} onVoid={onVoid} selectedClient={selectedOutflowClient} onClientSelect={setSelectedOutflowClient} allClientMovements={allClientMovements} refreshTrigger={clientRefreshTrigger} />
               ) : (
-                <MovementsTable rows={rows} onVoid={onVoid} />
+                <MovementsTable rows={rows} onVoid={onVoid} onUpdatePrice={onUpdatePrice} />
               )}
             </div>
           </div>

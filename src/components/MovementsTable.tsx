@@ -1,13 +1,16 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
 import { Button } from "./ui/button";
+import { Input } from "./ui/input";
 import { Card } from "./ui/card";
 import type { Movement } from "../lib/types";
 import { fmtTime } from "../lib/utils";
 import { useMemo, useState } from "react";
+import { toast } from "./ui/sonner";
 
 type Props = {
   rows: Movement[];
   onVoid: (id: string) => void;
+  onUpdatePrice?: (id: string, newPricePerKg: number) => Promise<void>;
 };
 
 type SortField = "createdAt" | "flavorName" | "weightKg" | "pricePerKg" | "total";
@@ -19,10 +22,12 @@ const getBaldeColor = (count: number) => {
   return "text-green-600";
 };
 
-export default function MovementsTable({ rows, onVoid }: Props) {
+export default function MovementsTable({ rows, onVoid, onUpdatePrice }: Props) {
   const [sortField, setSortField] = useState<SortField>("createdAt");
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
   const [expandedFlavors, setExpandedFlavors] = useState<Set<string>>(new Set());
+  const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
+  const [editingPriceValue, setEditingPriceValue] = useState<string>("");
 
   const toggleFlavor = (flavorName: string) => {
     const newExpanded = new Set(expandedFlavors);
@@ -82,8 +87,17 @@ export default function MovementsTable({ rows, onVoid }: Props) {
     // Convertir a array de [flavorName, movements]
     let groupsArray = Array.from(groups.entries());
 
+    // Primero separar incompletas (sin peso o precio) y completas
+    const hasIncomplete = (movements: Movement[]) => 
+      movements.some(m => m.weightKg == null || m.pricePerKg == null || m.status !== 'ok');
+
     // Ordenar los grupos según el campo de ordenamiento
     groupsArray.sort(([flavorA, movementsA], [flavorB, movementsB]) => {
+      // Incompletas siempre primero
+      const aIncomplete = hasIncomplete(movementsA);
+      const bIncomplete = hasIncomplete(movementsB);
+      if (aIncomplete && !bIncomplete) return -1;
+      if (!aIncomplete && bIncomplete) return 1;
       // Tomar el primer movimiento de cada grupo para comparar
       const a = movementsA[0];
       const b = movementsB[0];
@@ -163,8 +177,7 @@ export default function MovementsTable({ rows, onVoid }: Props) {
                 >
                   Total<SortIcon field="total" />
                 </TableHead>
-                <TableHead className="sticky top-0 bg-card">Código</TableHead>
-                <TableHead className="sticky top-0 bg-card">Estado</TableHead>
+                <TableHead className="sticky top-0 bg-card">Baldes</TableHead>
                 <TableHead className="sticky top-0 bg-card text-right">Acción</TableHead>
               </TableRow>
             </TableHeader>
@@ -200,42 +213,87 @@ export default function MovementsTable({ rows, onVoid }: Props) {
                       <TableCell className="text-right font-bold">${flavorTotals.total.toLocaleString()}</TableCell>
                       <TableCell className={`font-bold text-sm ${getBaldeColor(flavorTotals.count)}`}>{flavorTotals.count} baldes</TableCell>
                       <TableCell></TableCell>
-                      <TableCell></TableCell>
                     </TableRow>
 
                     {/* Filas de movimientos (solo si está expandido) */}
-                    {isExpanded && movements.map(r => (
-                      <TableRow key={r.id} className="bg-card/50">
-                        <TableCell className="font-mono text-xs pl-8">{fmtTime(r.createdAt)}</TableCell>
-                        <TableCell className="text-muted-foreground text-sm">{r.flavorName}</TableCell>
-                        <TableCell>{r.weightKg != null ? r.weightKg.toFixed(3) : "—"}</TableCell>
-                        <TableCell>{r.pricePerKg != null ? `$${r.pricePerKg}` : "—"}</TableCell>
-                        <TableCell>{r.total != null ? `$${r.total}` : "—"}</TableCell>
-                        <TableCell className="font-mono text-xs break-all">{r.barcode}</TableCell>
-                        <TableCell>{r.status}</TableCell>
-                        <TableCell className="text-right">
-                          <Button
-                            type="button"
-                            variant="danger"
-                            size="sm"
-                            disabled={r.status !== "ok"}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onVoid(r.id);
-                            }}
-                          >
-                            🗑️
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
+                    {isExpanded && movements.map(r => {
+                      const isIncomplete = r.weightKg == null || r.pricePerKg == null;
+                      const isEditingPrice = editingPriceId === r.id;
+                      
+                      return (
+                        <TableRow 
+                          key={r.id} 
+                          className={`bg-card/50 ${isIncomplete ? 'bg-yellow-50 dark:bg-yellow-950 border-l-4 border-yellow-500' : ''}`}
+                        >
+                          <TableCell className="font-mono text-xs pl-8">{fmtTime(r.createdAt)}</TableCell>
+                          <TableCell className="text-muted-foreground text-sm">{r.flavorName}</TableCell>
+                          <TableCell>{r.weightKg != null ? r.weightKg.toFixed(3) : <span className="text-yellow-600">—</span>}</TableCell>
+                          <TableCell>
+                            {isEditingPrice ? (
+                              <div className="flex items-center gap-1">
+                                <span>$</span>
+                                <Input
+                                  type="number"
+                                  value={editingPriceValue}
+                                  onChange={(e) => setEditingPriceValue(e.target.value)}
+                                  className="w-20 h-7 text-sm"
+                                  autoFocus
+                                  onKeyDown={async (e) => {
+                                    if (e.key === 'Enter' && onUpdatePrice) {
+                                      const newPrice = parseFloat(editingPriceValue);
+                                      if (!isNaN(newPrice) && newPrice > 0) {
+                                        await onUpdatePrice(r.id, newPrice);
+                                        setEditingPriceId(null);
+                                        toast("Precio actualizado");
+                                      }
+                                    } else if (e.key === 'Escape') {
+                                      setEditingPriceId(null);
+                                    }
+                                  }}
+                                  onBlur={() => setEditingPriceId(null)}
+                                />
+                              </div>
+                            ) : (
+                              <span 
+                                className={`cursor-pointer hover:bg-accent px-1 rounded ${r.pricePerKg == null ? 'text-yellow-600' : ''}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (onUpdatePrice) {
+                                    setEditingPriceId(r.id);
+                                    setEditingPriceValue(r.pricePerKg?.toString() || '');
+                                  }
+                                }}
+                                title="Click para editar precio"
+                              >
+                                {r.pricePerKg != null ? `$${r.pricePerKg}` : <span className="text-yellow-600 underline">— editar</span>}
+                              </span>
+                            )}
+                          </TableCell>
+                          <TableCell>{r.total != null ? `$${r.total}` : <span className="text-yellow-600">—</span>}</TableCell>
+                          <TableCell className="font-mono text-xs">1 balde</TableCell>
+                          <TableCell className="text-right">
+                            <Button
+                              type="button"
+                              variant="danger"
+                              size="sm"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onVoid(r.id);
+                              }}
+                            >
+                              🗑️
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
                   </>
                 );
               })}
 
               {rows.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="text-center text-sm text-muted-foreground py-10">
+                  <TableCell colSpan={7} className="text-center text-sm text-muted-foreground py-10">
                     Sin registros todavía
                   </TableCell>
                 </TableRow>

@@ -224,6 +224,60 @@ export async function voidMovement(id: string) {
   if (error) throw error;
 }
 
+export async function updateMovementPrice(id: string, newPricePerKg: number): Promise<Movement | null> {
+  // Primero obtener el movimiento actual para recalcular el total
+  const { data: current, error: fetchError } = await supabase
+    .from('movements')
+    .select('*')
+    .eq('id', id)
+    .single();
+
+  if (fetchError || !current) return null;
+
+  const weightKg = current.weight_kg ? parseFloat(current.weight_kg) : 0;
+  const newTotal = Math.round(weightKg * newPricePerKg);
+
+  const { data, error } = await supabase
+    .from('movements')
+    .update({ 
+      price_per_kg: newPricePerKg,
+      total: newTotal
+    })
+    .eq('id', id)
+    .select()
+    .single();
+
+  if (error) throw error;
+  return data ? dbMovementToMovement(data) : null;
+}
+
+export async function updateClientMovementPrice(id: string, newPricePerKg: number): Promise<ClientMovement | null> {
+  // Primero obtener el movimiento actual para recalcular el total
+  const { data: current, error: fetchError } = await supabase
+    .from('client_movements')
+    .select('*')
+    .eq('id', id)
+    .single();
+
+  if (fetchError || !current) return null;
+
+  const weightKg = current.weight_kg ? parseFloat(current.weight_kg) : 0;
+  const newTotal = Math.round(weightKg * newPricePerKg);
+
+  const { data, error } = await supabase
+    .from('client_movements')
+    .update({ 
+      price_per_kg: newPricePerKg,
+      total: newTotal
+    })
+    .eq('id', id)
+    .select()
+    .single();
+
+  if (error) throw error;
+  return data ? dbClientMovementToClientMovement(data) : null;
+}
+
 export async function deleteFlavorMovements(flavorName: string): Promise<number> {
   const { data: movements } = await supabase
     .from('movements')
@@ -664,39 +718,100 @@ export async function migrateOrphanOutflowsToClient(clientName: string): Promise
   return orphanMovements.length;
 }
 
-export async function deleteMatchingInflows(clientMovements: ClientMovement[]): Promise<number> {
+export async function deleteMatchingInflows(clientMovements: ClientMovement[]): Promise<Movement[]> {
   // Para cada movimiento del cliente, buscar y eliminar un movimiento de entrada que coincida
-  let deletedCount = 0;
+  const deletedMovements: Movement[] = [];
 
   for (const clientMovement of clientMovements) {
-    // Buscar movimiento de entrada que coincida por gusto y (precio o peso)
+    // Buscar movimiento de entrada que coincida por: GUSTO + CÓDIGO DE BARRAS
     const { data: matchingInflows } = await supabase
       .from('movements')
       .select('*')
       .eq('flow', 'in')
       .eq('flavor_name', clientMovement.flavorName)
+      .eq('barcode', clientMovement.barcode)
       .eq('status', 'ok');
 
     if (!matchingInflows || matchingInflows.length === 0) continue;
 
-    // Buscar coincidencia por precio o peso
-    const match = matchingInflows.find(inflow => 
-      (inflow.price_per_kg && clientMovement.pricePerKg && inflow.price_per_kg === clientMovement.pricePerKg) ||
-      (inflow.weight_kg && clientMovement.weightKg && Math.abs(parseFloat(inflow.weight_kg) - clientMovement.weightKg) < 0.001)
+    // PASO 1: Validar coincidencia EXACTA
+    let match = matchingInflows.find(inflow => 
+      inflow.flavor_name === clientMovement.flavorName &&
+      inflow.barcode === clientMovement.barcode &&
+      inflow.price_per_kg === clientMovement.pricePerKg &&
+      inflow.weight_kg && clientMovement.weightKg &&
+      Math.abs(parseFloat(inflow.weight_kg) - clientMovement.weightKg) < 0.001
     );
 
     if (match) {
-      // Eliminar el movimiento de entrada que coincide
+      // Coincidencia exacta → eliminar sin preguntar
+      const movementToDelete = dbMovementToMovement(match);
+      deletedMovements.push(movementToDelete);
+
       await supabase
         .from('movements')
         .delete()
         .eq('id', match.id);
       
-      deletedCount++;
+      console.log(`✓ Balde eliminado (coincidencia exacta): ${clientMovement.flavorName} (${clientMovement.barcode})`);
+      continue;
+    }
+
+    // PASO 2: Si NO hay coincidencia exacta, buscar "casi coincidencias" (1 error)
+    const almostMatches = matchingInflows.filter(inflow => {
+      const sameGusto = inflow.flavor_name === clientMovement.flavorName;
+      const sameBarcode = inflow.barcode === clientMovement.barcode;
+      const samePrice = inflow.price_per_kg === clientMovement.pricePerKg;
+      const sameWeight = inflow.weight_kg && clientMovement.weightKg && 
+                         Math.abs(parseFloat(inflow.weight_kg) - clientMovement.weightKg) < 0.001;
+
+      // Contar coincidencias
+      const matches = [sameGusto, sameBarcode, samePrice, sameWeight].filter(Boolean).length;
+      
+      // Retornar si hay 3 de 4 coincidencias (máximo 1 error)
+      return matches === 3;
+    });
+
+    if (almostMatches.length > 0) {
+      // Hay casi-coincidencia → preguntar al usuario
+      const almost = almostMatches[0];
+      const diffWeight = almost.weight_kg && clientMovement.weightKg 
+        ? Math.abs(parseFloat(almost.weight_kg) - clientMovement.weightKg).toFixed(3)
+        : 'N/A';
+      const diffPrice = almost.price_per_kg !== clientMovement.pricePerKg 
+        ? `${almost.price_per_kg} vs ${clientMovement.pricePerKg}`
+        : 'igual';
+
+      const shouldDelete = confirm(
+        `⚠️ No hay coincidencia exacta para: ${clientMovement.flavorName}\n\n` +
+        `Casi-coincidencia encontrada:\n` +
+        `• Gusto: ${clientMovement.flavorName}\n` +
+        `• Código: ${clientMovement.barcode}\n` +
+        `• Peso: ${clientMovement.weightKg} kg (entrada: ${almost.weight_kg} kg, diff: ${diffWeight})\n` +
+        `• Precio: ${clientMovement.pricePerKg} (entrada: ${diffPrice})\n\n` +
+        `¿Eliminar este balde?`
+      );
+
+      if (shouldDelete) {
+        const movementToDelete = dbMovementToMovement(almost);
+        deletedMovements.push(movementToDelete);
+
+        await supabase
+          .from('movements')
+          .delete()
+          .eq('id', almost.id);
+        
+        console.log(`✓ Balde eliminado (casi-coincidencia): ${clientMovement.flavorName} (${clientMovement.barcode})`);
+      } else {
+        console.warn(`⚠️ Balde NO eliminado (usuario rechazó): ${clientMovement.flavorName} (${clientMovement.barcode})`);
+      }
+    } else {
+      // No hay ni coincidencia exacta ni casi-coincidencia
+      console.warn(`❌ No hay coincidencia para: ${clientMovement.flavorName} (${clientMovement.barcode})`);
     }
   }
 
-  return deletedCount;
+  return deletedMovements;
 }
 
 export async function getStockForFlavor(flavorName: string): Promise<{ available: number; entrada: number; salida: number }> {
@@ -730,5 +845,108 @@ export async function getStockForFlavor(flavorName: string): Promise<{ available
   const available = entrada - salida;
 
   return { available, entrada, salida };
+}
+
+// Funciones para auditoría de exportaciones de PDF
+export async function createPdfExportAudit(
+  clientId: string,
+  exportedMovements: ClientMovement[],
+  deletedInflows: Movement[]
+): Promise<void> {
+  try {
+    // Convertir a JSON serializable explícitamente
+    const exportedMovementsJson = JSON.parse(JSON.stringify(exportedMovements));
+    const deletedInflowsJson = JSON.parse(JSON.stringify(deletedInflows));
+
+    const { error } = await supabase
+      .from('pdf_exports_audit')
+      .insert({
+        client_id: clientId,
+        exported_movements: exportedMovementsJson,
+        deleted_inflows: deletedInflowsJson,
+        is_reverted: false
+      });
+
+    if (error) {
+      console.error("Error creando auditoría:", error.message);
+      throw new Error(`Auditoría: ${error.message}`);
+    }
+
+    console.log("✓ Auditoría guardada exitosamente");
+  } catch (err) {
+    console.error("Error en createPdfExportAudit:", err);
+    throw err;
+  }
+}
+
+export async function listPdfExports(clientId: string): Promise<any[]> {
+  const { data, error } = await supabase
+    .from('pdf_exports_audit')
+    .select('*')
+    .eq('client_id', clientId)
+    .eq('is_reverted', false)
+    .order('exported_at', { ascending: false });
+
+  if (error) throw error;
+  return data || [];
+}
+
+export async function revertPdfExport(auditId: string): Promise<void> {
+  // Obtener el registro de auditoría
+  const { data: audit, error: auditError } = await supabase
+    .from('pdf_exports_audit')
+    .select('*')
+    .eq('id', auditId)
+    .single();
+
+  if (auditError) throw auditError;
+  if (!audit) throw new Error('Auditoría no encontrada');
+
+  // Reinsertar movimientos de clientes
+  const exportedMovements = audit.exported_movements as ClientMovement[];
+  for (const movement of exportedMovements) {
+    await supabase
+      .from('client_movements')
+      .insert({
+        id: movement.id,
+        client_id: movement.clientId,
+        created_at: movement.createdAt,
+        flow: movement.flow,
+        flavor_name: movement.flavorName,
+        barcode: movement.barcode,
+        raw: movement.raw,
+        weight_kg: movement.weightKg,
+        price_per_kg: movement.pricePerKg,
+        total: movement.total,
+        status: movement.status
+      });
+  }
+
+  // Reinsertar movimientos de entrada
+  const deletedInflows = audit.deleted_inflows as Movement[];
+  for (const movement of deletedInflows) {
+    await supabase
+      .from('movements')
+      .insert({
+        id: movement.id,
+        created_at: movement.createdAt,
+        flow: movement.flow,
+        flavor_name: movement.flavorName,
+        barcode: movement.barcode,
+        raw: movement.raw,
+        weight_kg: movement.weightKg,
+        price_per_kg: movement.pricePerKg,
+        total: movement.total,
+        status: movement.status
+      });
+  }
+
+  // Marcar auditoría como revertida
+  const { error: updateError } = await supabase
+    .from('pdf_exports_audit')
+    .update({ is_reverted: true, reverted_at: new Date().toISOString() })
+    .eq('id', auditId);
+
+  if (updateError) throw updateError;
 }
 
