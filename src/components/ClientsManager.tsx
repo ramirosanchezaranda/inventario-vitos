@@ -5,6 +5,7 @@ import { Card } from "./ui/card";
 import { Badge } from "./ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
 import { toast } from "./ui/sonner";
+import { ConfirmDialog } from "./ui/confirm-dialog";
 import type { Client, ClientMovement } from "../lib/types";
 import {
   createClient,
@@ -32,6 +33,15 @@ export default function ClientsManager({ onClose, flavors }: Props) {
   const [editingClientId, setEditingClientId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  
+  // Estado para diálogo de confirmación
+  const [confirmDialog, setConfirmDialog] = useState<{
+    open: boolean;
+    title: string;
+    description: string;
+    variant?: "default" | "destructive";
+    onConfirm: () => void;
+  }>({ open: false, title: "", description: "", onConfirm: () => {} });
 
   async function refreshClients() {
     try {
@@ -88,23 +98,30 @@ export default function ClientsManager({ onClose, flavors }: Props) {
   }
 
   async function handleDeleteClient(client: Client) {
-    if (!confirm(`¿Eliminar cliente "${client.name}" y todos sus movimientos?`)) return;
-
-    try {
-      setIsLoading(true);
-      await deleteClient(client.id);
-      setClients(clients.filter(c => c.id !== client.id));
-      if (selectedClient?.id === client.id) {
-        setSelectedClient(null);
-        setClientMovements([]);
+    setConfirmDialog({
+      open: true,
+      title: "Eliminar cliente",
+      description: `¿Eliminar cliente "${client.name}" y todos sus movimientos?`,
+      variant: "destructive",
+      onConfirm: async () => {
+        setConfirmDialog(d => ({ ...d, open: false }));
+        try {
+          setIsLoading(true);
+          await deleteClient(client.id);
+          setClients(clients.filter(c => c.id !== client.id));
+          if (selectedClient?.id === client.id) {
+            setSelectedClient(null);
+            setClientMovements([]);
+          }
+          toast(`Cliente "${client.name}" eliminado`);
+        } catch (e) {
+          toast("Error al eliminar cliente");
+          console.error(e);
+        } finally {
+          setIsLoading(false);
+        }
       }
-      toast(`Cliente "${client.name}" eliminado`);
-    } catch (e) {
-      toast("Error al eliminar cliente");
-      console.error(e);
-    } finally {
-      setIsLoading(false);
-    }
+    });
   }
 
   async function handleUpdateClientName(clientId: string, newName: string) {
@@ -426,6 +443,18 @@ export default function ClientsManager({ onClose, flavors }: Props) {
           </Card>
         )}
       </div>
+      
+      {/* Diálogo de confirmación */}
+      <ConfirmDialog
+        open={confirmDialog.open}
+        title={confirmDialog.title}
+        description={confirmDialog.description}
+        variant={confirmDialog.variant}
+        onConfirm={confirmDialog.onConfirm}
+        onCancel={() => setConfirmDialog(d => ({ ...d, open: false }))}
+        confirmLabel="Eliminar"
+        cancelLabel="Cancelar"
+      />
     </div>
   );
 }

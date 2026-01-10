@@ -718,8 +718,25 @@ export async function migrateOrphanOutflowsToClient(clientName: string): Promise
   return orphanMovements.length;
 }
 
-export async function deleteMatchingInflows(clientMovements: ClientMovement[]): Promise<Movement[]> {
-  // Para cada movimiento del cliente, buscar y eliminar un movimiento de entrada que coincida
+// Tipo para las casi-coincidencias encontradas al eliminar baldes
+export type AlmostMatch = {
+  clientMovement: ClientMovement;
+  inflowMatch: Movement;
+  diffWeight: string;
+  diffPrice: string;
+};
+
+/**
+ * Elimina baldes de entrada que coinciden con los movimientos del cliente
+ * @param clientMovements - Movimientos del cliente a procesar
+ * @param onAlmostMatch - Callback que se llama cuando hay una casi-coincidencia que requiere confirmación.
+ *                        Debe devolver Promise<boolean> indicando si eliminar o no.
+ * @returns Movimientos eliminados
+ */
+export async function deleteMatchingInflows(
+  clientMovements: ClientMovement[],
+  onAlmostMatch?: (match: AlmostMatch) => Promise<boolean>
+): Promise<Movement[]> {
   const deletedMovements: Movement[] = [];
 
   for (const clientMovement of clientMovements) {
@@ -772,8 +789,8 @@ export async function deleteMatchingInflows(clientMovements: ClientMovement[]): 
       return matches === 3;
     });
 
-    if (almostMatches.length > 0) {
-      // Hay casi-coincidencia → preguntar al usuario
+    if (almostMatches.length > 0 && onAlmostMatch) {
+      // Hay casi-coincidencia → llamar al callback para confirmar
       const almost = almostMatches[0];
       const diffWeight = almost.weight_kg && clientMovement.weightKg 
         ? Math.abs(parseFloat(almost.weight_kg) - clientMovement.weightKg).toFixed(3)
@@ -782,15 +799,12 @@ export async function deleteMatchingInflows(clientMovements: ClientMovement[]): 
         ? `${almost.price_per_kg} vs ${clientMovement.pricePerKg}`
         : 'igual';
 
-      const shouldDelete = confirm(
-        `⚠️ No hay coincidencia exacta para: ${clientMovement.flavorName}\n\n` +
-        `Casi-coincidencia encontrada:\n` +
-        `• Gusto: ${clientMovement.flavorName}\n` +
-        `• Código: ${clientMovement.barcode}\n` +
-        `• Peso: ${clientMovement.weightKg} kg (entrada: ${almost.weight_kg} kg, diff: ${diffWeight})\n` +
-        `• Precio: ${clientMovement.pricePerKg} (entrada: ${diffPrice})\n\n` +
-        `¿Eliminar este balde?`
-      );
+      const shouldDelete = await onAlmostMatch({
+        clientMovement,
+        inflowMatch: dbMovementToMovement(almost),
+        diffWeight,
+        diffPrice
+      });
 
       if (shouldDelete) {
         const movementToDelete = dbMovementToMovement(almost);
@@ -805,6 +819,9 @@ export async function deleteMatchingInflows(clientMovements: ClientMovement[]): 
       } else {
         console.warn(`⚠️ Balde NO eliminado (usuario rechazó): ${clientMovement.flavorName} (${clientMovement.barcode})`);
       }
+    } else if (almostMatches.length > 0) {
+      // No hay callback pero hay casi-coincidencia → no eliminar automáticamente
+      console.warn(`⚠️ Casi-coincidencia encontrada pero sin callback para confirmar: ${clientMovement.flavorName} (${clientMovement.barcode})`);
     } else {
       // No hay ni coincidencia exacta ni casi-coincidencia
       console.warn(`❌ No hay coincidencia para: ${clientMovement.flavorName} (${clientMovement.barcode})`);

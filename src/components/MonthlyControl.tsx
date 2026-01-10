@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { Button } from "./ui/button";
+import { ConfirmDialog } from "./ui/confirm-dialog";
 import type { Movement, Client, ClientMovement } from "../lib/types";
 import { voidMovement, insertMovement, listPdfExports, revertPdfExport } from "../lib/db";
 import { toast } from "./ui/sonner";
@@ -57,6 +58,14 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
   const [expandedClients, setExpandedClients] = useState<Set<string>>(new Set());
   const [isLoading, setIsLoading] = useState(false);
   const [pdfExports, setPdfExports] = useState<{ [clientId: string]: any[] }>({});
+  
+  // Estado para diálogo de confirmación
+  const [confirmDialog, setConfirmDialog] = useState<{
+    open: boolean;
+    title: string;
+    description: string;
+    onConfirm: () => void;
+  }>({ open: false, title: "", description: "", onConfirm: () => {} });
 
   useEffect(() => {
     calculateStats();
@@ -85,26 +94,30 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
   }
 
   async function handleRevertPdfExport(auditId: string, clientId: string) {
-    if (!confirm('¿Recuperar esta exportación de PDF? Los baldes volverán a estar disponibles.')) {
-      return;
-    }
-
-    setIsLoading(true);
-    try {
-      await revertPdfExport(auditId);
-      toast("Exportación revertida", {
-        description: "Los baldes han sido recuperados exitosamente"
-      });
-      
-      // Recargar exports y stats
-      await loadPdfExports();
-      calculateStats();
-    } catch (e) {
-      toast("Error al revertir exportación");
-      console.error(e);
-    } finally {
-      setIsLoading(false);
-    }
+    setConfirmDialog({
+      open: true,
+      title: "Recuperar exportación",
+      description: "¿Recuperar esta exportación de PDF? Los baldes volverán a estar disponibles.",
+      onConfirm: async () => {
+        setConfirmDialog(d => ({ ...d, open: false }));
+        setIsLoading(true);
+        try {
+          await revertPdfExport(auditId);
+          toast("Exportación revertida", {
+            description: "Los baldes han sido recuperados exitosamente"
+          });
+          
+          // Recargar exports y stats
+          await loadPdfExports();
+          calculateStats();
+        } catch (e) {
+          toast("Error al revertir exportación");
+          console.error(e);
+        } finally {
+          setIsLoading(false);
+        }
+      }
+    });
   }
 
   async function handleMoveToFlow(movement: Movement, newFlow: "in" | "out") {
@@ -763,6 +776,16 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
         </CardContent>
       </Card>
 
+      {/* Diálogo de confirmación */}
+      <ConfirmDialog
+        open={confirmDialog.open}
+        title={confirmDialog.title}
+        description={confirmDialog.description}
+        onConfirm={confirmDialog.onConfirm}
+        onCancel={() => setConfirmDialog(d => ({ ...d, open: false }))}
+        confirmLabel="Recuperar"
+        cancelLabel="Cancelar"
+      />
     </div>
   );
 }

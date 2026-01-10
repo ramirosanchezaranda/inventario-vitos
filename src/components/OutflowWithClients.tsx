@@ -1,9 +1,10 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, Fragment } from "react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Card } from "./ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
 import { toast } from "./ui/sonner";
+import { ConfirmDialog } from "./ui/confirm-dialog";
 import type { Client, ClientMovement } from "../lib/types";
 import {
   createClient,
@@ -16,7 +17,6 @@ import {
   voidClientMovement,
   deleteClientFlavorMovements,
   deleteAllClientMovements,
-  deleteMatchingInflows,
   createPdfExportAudit,
   updateClientMovementPrice
 } from "../lib/db";
@@ -73,6 +73,15 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
 
   // Estado para expandir/colapsar gustos
   const [expandedFlavors, setExpandedFlavors] = useState<Set<string>>(new Set());
+
+  // Estados para diálogos de confirmación
+  const [confirmDialog, setConfirmDialog] = useState<{
+    open: boolean;
+    title: string;
+    description: string;
+    variant?: "default" | "destructive";
+    onConfirm: () => void;
+  }>({ open: false, title: "", description: "", onConfirm: () => {} });
 
   const toggleFlavor = (flavorName: string) => {
     const newExpanded = new Set(expandedFlavors);
@@ -275,25 +284,32 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
   }
 
   async function handleDeleteClient(client: Client) {
-    if (!confirm(`¿Eliminar cliente "${client.name}" y todos sus movimientos?`)) return;
-
-    try {
-      setIsLoading(true);
-      await deleteClient(client.id);
-      setClients(clients.filter(c => c.id !== client.id));
-      if (selectedClient?.id === client.id) {
-        setSelectedClient(null);
-        onClientSelect?.(null);
-        setClientMovements([]);
-        setClientStockData([]);
+    setConfirmDialog({
+      open: true,
+      title: "Eliminar cliente",
+      description: `¿Eliminar cliente "${client.name}" y todos sus movimientos?`,
+      variant: "destructive",
+      onConfirm: async () => {
+        setConfirmDialog(d => ({ ...d, open: false }));
+        try {
+          setIsLoading(true);
+          await deleteClient(client.id);
+          setClients(clients.filter(c => c.id !== client.id));
+          if (selectedClient?.id === client.id) {
+            setSelectedClient(null);
+            onClientSelect?.(null);
+            setClientMovements([]);
+            setClientStockData([]);
+          }
+          toast(`Cliente "${client.name}" eliminado`);
+        } catch (e) {
+          toast("Error al eliminar cliente");
+          console.error(e);
+        } finally {
+          setIsLoading(false);
+        }
       }
-      toast(`Cliente "${client.name}" eliminado`);
-    } catch (e) {
-      toast("Error al eliminar cliente");
-      console.error(e);
-    } finally {
-      setIsLoading(false);
-    }
+    });
   }
 
   async function handleUpdateClientName(clientId: string, newName: string) {
@@ -338,6 +354,12 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
   }
 
   async function handleUpdatePrice(movementId: string, newPricePerKg: number) {
+    // Validación de precio
+    if (isNaN(newPricePerKg) || newPricePerKg <= 0) {
+      toast("Precio inválido", { description: "El precio debe ser mayor a 0" });
+      return;
+    }
+    
     try {
       setIsLoading(true);
       await updateClientMovementPrice(movementId, newPricePerKg);
@@ -355,19 +377,27 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
 
   async function handleDeleteFlavorMovements(flavorName: string) {
     if (!selectedClient) return;
-    if (!confirm(`¿Eliminar todos los movimientos de "${flavorName}" para este cliente?`)) return;
-
-    try {
-      setIsLoading(true);
-      const count = await deleteClientFlavorMovements(selectedClient.id, flavorName);
-      await refreshClientData(selectedClient.id);
-      toast("Gusto eliminado", { description: `${count} movimientos eliminados.` });
-    } catch (e) {
-      toast("Error al eliminar gusto");
-      console.error(e);
-    } finally {
-      setIsLoading(false);
-    }
+    
+    setConfirmDialog({
+      open: true,
+      title: "Eliminar gusto",
+      description: `¿Eliminar todos los movimientos de "${flavorName}" para este cliente?`,
+      variant: "destructive",
+      onConfirm: async () => {
+        setConfirmDialog(d => ({ ...d, open: false }));
+        try {
+          setIsLoading(true);
+          const count = await deleteClientFlavorMovements(selectedClient.id, flavorName);
+          await refreshClientData(selectedClient.id);
+          toast("Gusto eliminado", { description: `${count} movimientos eliminados.` });
+        } catch (e) {
+          toast("Error al eliminar gusto");
+          console.error(e);
+        } finally {
+          setIsLoading(false);
+        }
+      }
+    });
   }
 
   async function handleExportAllOutflows() {
@@ -577,38 +607,15 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
 
       pdf.save(`cliente_${selectedClient.name}_${new Date().toISOString().split('T')[0]}.pdf`);
       
-      console.log('Exportando PDF para cliente:', selectedClient.id, selectedClient.name);
-      console.log('Movimientos del cliente a eliminar:', clientMovements.length);
+      console.log('PDF exportado para cliente:', selectedClient.id, selectedClient.name);
+      console.log('Movimientos del cliente:', clientMovements.length);
       
-      // PASO 1: Obtener los movimientos antes de eliminarlos (para auditoría)
-      const clientMovementsToExport = clientMovements;
+      // Solo registrar la exportación en auditoría (NO eliminar datos)
+      await createPdfExportAudit(selectedClient.id, clientMovements, []);
+      console.log('Auditoría registrada');
       
-      // PASO 2: Eliminar baldes coincidentes de ENTRADA y SALIDA
-      const deletedInflows = await deleteMatchingInflows(clientMovementsToExport);
-      console.log('Baldes de entrada coincidentes eliminados:', deletedInflows.length);
-      
-      // PASO 3: Crear registro de auditoría (para poder recuperar en caso de error)
-      await createPdfExportAudit(selectedClient.id, clientMovementsToExport, deletedInflows);
-      console.log('Auditoría registrada - Exportación reversible');
-      
-      // PASO 4: Eliminar todos los movimientos del cliente de la base de datos
-      const deletedClientMovs = await deleteAllClientMovements(selectedClient.id);
-      console.log('Movimientos del cliente eliminados:', deletedClientMovs);
-      
-      // PASO 5: Recargar datos de clientes y movimientos
-      const updatedClients = await listClients();
-      setClients(updatedClients);
-      
-      // PASO 6: Limpiar la vista del cliente (deseleccionar)
-      setSelectedClient(null);
-      setClientMovements([]);
-      setClientStockData([]);
-      if (onClientSelect) {
-        onClientSelect(null);
-      }
-      
-      toast("PDF exportado y reconciliación completada", {
-        description: `${deletedClientMovs} ventas y ${deletedInflows.length} entradas coincidentes eliminadas (reversible)`
+      toast("PDF exportado correctamente", {
+        description: `${clientMovements.length} ventas exportadas - datos conservados`
       });
     } catch (e) {
       toast("Error al exportar PDF");
@@ -816,10 +823,9 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
                       const lastMovement = flavorMovements[0];
                       
                       return (
-                        <>
+                        <Fragment key={`group-${item.flavorName}`}>
                           {/* Fila de gusto (header expandible) */}
                           <TableRow 
-                            key={`flavor-${item.flavorName}`}
                             className="bg-accent hover:bg-accent/80 cursor-pointer font-medium"
                             onClick={() => toggleFlavor(item.flavorName)}
                           >
@@ -884,10 +890,13 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
                                         onKeyDown={async (e) => {
                                           if (e.key === 'Enter') {
                                             const newPrice = parseFloat(editingPriceValue);
-                                            if (!isNaN(newPrice) && newPrice > 0) {
-                                              await handleUpdatePrice(m.id, newPrice);
-                                              setEditingPriceId(null);
+                                            if (isNaN(newPrice) || newPrice <= 0) {
+                                              toast("Precio inválido", { description: "El precio debe ser mayor a 0" });
+                                              return;
                                             }
+                                            await handleUpdatePrice(m.id, newPrice);
+                                            setEditingPriceId(null);
+                                            toast("Precio actualizado");
                                           } else if (e.key === 'Escape') {
                                             setEditingPriceId(null);
                                           }
@@ -931,7 +940,7 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
                             </TableRow>
                           );
                           })}
-                        </>
+                        </Fragment>
                       );
                     })
                   )}
@@ -963,6 +972,18 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
           )}
         </>
       )}
+      
+      {/* Diálogo de confirmación */}
+      <ConfirmDialog
+        open={confirmDialog.open}
+        title={confirmDialog.title}
+        description={confirmDialog.description}
+        variant={confirmDialog.variant}
+        onConfirm={confirmDialog.onConfirm}
+        onCancel={() => setConfirmDialog(d => ({ ...d, open: false }))}
+        confirmLabel="Eliminar"
+        cancelLabel="Cancelar"
+      />
     </div>
   );
 }

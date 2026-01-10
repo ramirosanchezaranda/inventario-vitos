@@ -4,7 +4,7 @@ import { Input } from "./ui/input";
 import { Card } from "./ui/card";
 import type { Movement } from "../lib/types";
 import { fmtTime } from "../lib/utils";
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { toast } from "./ui/sonner";
 
 type Props = {
@@ -194,10 +194,9 @@ export default function MovementsTable({ rows, onVoid, onUpdatePrice }: Props) {
                 const lastMovement = movements[0];
 
                 return (
-                  <>
+                  <Fragment key={`group-${flavorName}`}>
                     {/* Fila de gusto (header expandible) */}
                     <TableRow 
-                      key={`flavor-${flavorName}`}
                       className="bg-accent hover:bg-accent/80 cursor-pointer font-medium"
                       onClick={() => toggleFlavor(flavorName)}
                     >
@@ -241,11 +240,13 @@ export default function MovementsTable({ rows, onVoid, onUpdatePrice }: Props) {
                                   onKeyDown={async (e) => {
                                     if (e.key === 'Enter' && onUpdatePrice) {
                                       const newPrice = parseFloat(editingPriceValue);
-                                      if (!isNaN(newPrice) && newPrice > 0) {
-                                        await onUpdatePrice(r.id, newPrice);
-                                        setEditingPriceId(null);
-                                        toast("Precio actualizado");
+                                      if (isNaN(newPrice) || newPrice <= 0) {
+                                        toast("Precio inválido", { description: "El precio debe ser mayor a 0" });
+                                        return;
                                       }
+                                      await onUpdatePrice(r.id, newPrice);
+                                      setEditingPriceId(null);
+                                      toast("Precio actualizado");
                                     } else if (e.key === 'Escape') {
                                       setEditingPriceId(null);
                                     }
@@ -287,7 +288,7 @@ export default function MovementsTable({ rows, onVoid, onUpdatePrice }: Props) {
                         </TableRow>
                       );
                     })}
-                  </>
+                  </Fragment>
                 );
               })}
 
