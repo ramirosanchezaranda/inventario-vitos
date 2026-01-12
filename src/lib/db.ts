@@ -20,6 +20,7 @@ function dbMovementToMovement(db: any): Movement {
     createdAt: db.created_at,
     flow: db.flow as Flow,
     flavorName: db.flavor_name,
+    plu: null, // Se asignará posteriormente
     barcode: db.barcode,
     raw: db.raw,
     weightKg: db.weight_kg ? parseFloat(db.weight_kg) : null,
@@ -45,6 +46,7 @@ function dbClientMovementToClientMovement(db: any): ClientMovement {
     createdAt: db.created_at,
     flow: db.flow as Flow,
     flavorName: db.flavor_name,
+    plu: null, // Se asignará posteriormente
     barcode: db.barcode,
     raw: db.raw,
     weightKg: db.weight_kg ? parseFloat(db.weight_kg) : null,
@@ -192,10 +194,24 @@ export async function listMovements(flow: Flow, limit: number): Promise<Movement
     .limit(limit);
 
   if (error) throw error;
-  return (data || []).map(dbMovementToMovement);
+  
+  // Cargar flavors para obtener PLU
+  const { data: allFlavors } = await supabase
+    .from('flavors')
+    .select('name, plu');
+  
+  const flavorMap = new Map<string, string | null>();
+  (allFlavors || []).forEach(f => flavorMap.set(f.name, f.plu));
+  
+  // Mapear movimientos y agregar PLU
+  return (data || []).map(m => {
+    const movement = dbMovementToMovement(m);
+    movement.plu = flavorMap.get(movement.flavorName) || null;
+    return movement;
+  });
 }
 
-export async function insertMovement(input: Omit<Movement, "id" | "createdAt">): Promise<Movement> {
+export async function insertMovement(input: Omit<Movement, "id" | "createdAt" | "plu">): Promise<Movement> {
   const { data, error } = await supabase
     .from('movements')
     .insert({
@@ -318,6 +334,12 @@ export async function getStock(): Promise<StockItem[]> {
     .order('created_at', { ascending: false })
     .limit(10000);
 
+  // Obtener TODOS los flavors de la base de datos
+  const { data: allFlavors } = await supabase
+    .from('flavors')
+    .select('name, plu')
+    .order('name', { ascending: true });
+
   const stockMap = new Map<string, { 
     totalIn: number; 
     totalOut: number;
@@ -326,9 +348,23 @@ export async function getStock(): Promise<StockItem[]> {
     lastUpdated: string; 
     pricesIn: number[];
     pricesOut: number[];
+    plu: string | null;
   }>();
 
-  // NO inicializar todos los sabores, solo los que tienen movimientos
+  // Inicializar TODOS los flavors con valores en 0
+  const defaultDate = new Date().toISOString();
+  for (const flavor of (allFlavors || [])) {
+    stockMap.set(flavor.name, {
+      totalIn: 0,
+      totalOut: 0,
+      countIn: 0,
+      countOut: 0,
+      lastUpdated: defaultDate,
+      pricesIn: [],
+      pricesOut: [],
+      plu: flavor.plu
+    });
+  }
 
   // Contar entradas (cada escaneo = 1 balde)
   for (const m of (allIn || [])) {
@@ -341,7 +377,8 @@ export async function getStock(): Promise<StockItem[]> {
       countOut: 0,
       lastUpdated: move.createdAt, 
       pricesIn: [],
-      pricesOut: []
+      pricesOut: [],
+      plu: null
     };
     current.totalIn += move.weightKg;
     current.countIn += 1;  // +1 balde por cada escaneo
@@ -361,7 +398,8 @@ export async function getStock(): Promise<StockItem[]> {
       countOut: 0,
       lastUpdated: move.createdAt, 
       pricesIn: [],
-      pricesOut: []
+      pricesOut: [],
+      plu: null
     };
     current.totalOut += move.weightKg;
     current.countOut += 1;  // +1 balde por cada escaneo
@@ -381,7 +419,8 @@ export async function getStock(): Promise<StockItem[]> {
       countOut: 0,
       lastUpdated: move.createdAt, 
       pricesIn: [],
-      pricesOut: []
+      pricesOut: [],
+      plu: null
     };
     current.totalOut += move.weightKg;
     current.countOut += 1;  // +1 balde por cada escaneo de cliente
@@ -400,10 +439,14 @@ export async function getStock(): Promise<StockItem[]> {
       ? Math.round(data.pricesOut.reduce((a, b) => a + b, 0) / data.pricesOut.length)
       : null;
     
+    // Calcular stock disponible, asegurando que NUNCA sea negativo
+    const stockKg = Math.max(0, data.totalIn - data.totalOut);
+    
     result.push({
       id: uid(),
       flavorName,
-      totalKg: data.totalIn - data.totalOut, // Stock disponible en kg
+      plu: data.plu,
+      totalKg: stockKg, // Stock disponible en kg (nunca negativo)
       totalIn: data.totalIn,
       totalOut: data.totalOut,
       countIn: data.countIn,   // Baldes entrada
@@ -516,10 +559,24 @@ export async function listClientMovements(clientId: string, limit: number = 250)
     .limit(limit);
 
   if (error) throw error;
-  return (data || []).map(dbClientMovementToClientMovement);
+  
+  // Cargar flavors para obtener PLU
+  const { data: allFlavors } = await supabase
+    .from('flavors')
+    .select('name, plu');
+  
+  const flavorMap = new Map<string, string | null>();
+  (allFlavors || []).forEach(f => flavorMap.set(f.name, f.plu));
+  
+  // Mapear movimientos y agregar PLU
+  return (data || []).map(m => {
+    const movement = dbClientMovementToClientMovement(m);
+    movement.plu = flavorMap.get(movement.flavorName) || null;
+    return movement;
+  });
 }
 
-export async function insertClientMovement(clientId: string, input: Omit<Movement, "id" | "createdAt">): Promise<ClientMovement> {
+export async function insertClientMovement(clientId: string, input: Omit<Movement, "id" | "createdAt" | "plu">): Promise<ClientMovement> {
   const { data, error } = await supabase
     .from('client_movements')
     .insert({
@@ -557,7 +614,21 @@ export async function listAllClientMovements(limit: number = 1000): Promise<Clie
     .limit(limit);
 
   if (error) throw error;
-  return (data || []).map(dbClientMovementToClientMovement);
+  
+  // Cargar flavors para obtener PLU
+  const { data: allFlavors } = await supabase
+    .from('flavors')
+    .select('name, plu');
+  
+  const flavorMap = new Map<string, string | null>();
+  (allFlavors || []).forEach(f => flavorMap.set(f.name, f.plu));
+  
+  // Mapear movimientos y agregar PLU
+  return (data || []).map(m => {
+    const movement = dbClientMovementToClientMovement(m);
+    movement.plu = flavorMap.get(movement.flavorName) || null;
+    return movement;
+  });
 }
 
 export async function deleteClientFlavorMovements(clientId: string, flavorName: string): Promise<number> {
@@ -610,11 +681,20 @@ export async function getClientStockData(clientId: string): Promise<StockItem[]>
     .order('created_at', { ascending: false })
     .limit(10000);
 
+  // Cargar flavors para obtener PLU
+  const { data: allFlavors } = await supabase
+    .from('flavors')
+    .select('name, plu');
+  
+  const flavorMap = new Map<string, string | null>();
+  (allFlavors || []).forEach(f => flavorMap.set(f.name, f.plu));
+
   const stockMap = new Map<string, {
     totalOut: number;
     countOut: number;
     lastUpdated: string;
     pricesOut: number[];
+    plu: string | null;
   }>();
 
   for (const m of (allOut || [])) {
@@ -624,7 +704,8 @@ export async function getClientStockData(clientId: string): Promise<StockItem[]>
       totalOut: 0,
       countOut: 0,
       lastUpdated: move.createdAt,
-      pricesOut: []
+      pricesOut: [],
+      plu: flavorMap.get(move.flavorName) || null
     };
     current.totalOut += move.weightKg;
     current.countOut += 1;
@@ -642,6 +723,7 @@ export async function getClientStockData(clientId: string): Promise<StockItem[]>
     result.push({
       id: uid(),
       flavorName,
+      plu: data.plu,
       totalKg: data.totalOut,
       totalIn: 0,
       totalOut: data.totalOut,
@@ -664,7 +746,20 @@ export async function getClientPdfData(clientId: string): Promise<ClientMovement
     .order('created_at', { ascending: true })
     .limit(2000);
 
-  return (out || []).map(dbClientMovementToClientMovement);
+  // Cargar flavors para obtener PLU
+  const { data: allFlavors } = await supabase
+    .from('flavors')
+    .select('name, plu');
+  
+  const flavorMap = new Map<string, string | null>();
+  (allFlavors || []).forEach(f => flavorMap.set(f.name, f.plu));
+  
+  // Mapear movimientos y agregar PLU
+  return (out || []).map(m => {
+    const movement = dbClientMovementToClientMovement(m);
+    movement.plu = flavorMap.get(movement.flavorName) || null;
+    return movement;
+  });
 }
 
 export async function migrateOrphanOutflowsToClient(clientName: string): Promise<number> {
@@ -967,3 +1062,12 @@ export async function revertPdfExport(auditId: string): Promise<void> {
   if (updateError) throw updateError;
 }
 
+export async function deletePdfExport(auditId: string): Promise<void> {
+  // Eliminar el registro de auditoría de forma definitiva
+  const { error } = await supabase
+    .from('pdf_exports_audit')
+    .delete()
+    .eq('id', auditId);
+
+  if (error) throw error;
+}

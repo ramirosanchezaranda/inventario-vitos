@@ -13,7 +13,7 @@ type Props = {
   onUpdatePrice?: (id: string, newPricePerKg: number) => Promise<void>;
 };
 
-type SortField = "createdAt" | "flavorName" | "weightKg" | "pricePerKg" | "total";
+type SortField = "createdAt" | "flavorName" | "plu" | "weightKg" | "pricePerKg" | "total" | "movementCount";
 type SortDirection = "asc" | "desc";
 
 const getBaldeColor = (count: number) => {
@@ -114,6 +114,9 @@ export default function MovementsTable({ rows, onVoid, onUpdatePrice }: Props) {
         // Usar el último/primer movimiento según dirección
         aVal = new Date(movementsA[sortDirection === "desc" ? 0 : movementsA.length - 1].createdAt).getTime();
         bVal = new Date(movementsB[sortDirection === "desc" ? 0 : movementsB.length - 1].createdAt).getTime();
+      } else if (sortField === "movementCount") {
+        aVal = movementsA.length;
+        bVal = movementsB.length;
       } else {
         // Para kg, precio, total: sumar todos los movimientos del gusto
         aVal = movementsA.reduce((sum, m) => sum + (m[sortField] || 0), 0);
@@ -148,7 +151,7 @@ export default function MovementsTable({ rows, onVoid, onUpdatePrice }: Props) {
             <TableHeader className="sticky top-0 z-10 bg-card">
               <TableRow>
                 <TableHead 
-                  className="sticky top-0 bg-card cursor-pointer hover:bg-accent"
+                  className="sticky top-0 bg-card cursor-pointer hover:bg-accent w-[80px]"
                   onClick={() => handleSort("createdAt")}
                 >
                   Hora<SortIcon field="createdAt" />
@@ -160,25 +163,36 @@ export default function MovementsTable({ rows, onVoid, onUpdatePrice }: Props) {
                   Gusto<SortIcon field="flavorName" />
                 </TableHead>
                 <TableHead 
-                  className="sticky top-0 bg-card cursor-pointer hover:bg-accent"
+                  className="sticky top-0 bg-card w-[70px] cursor-pointer hover:bg-accent"
+                  onClick={() => handleSort("plu")}
+                >
+                  N° PLU<SortIcon field="plu" />
+                </TableHead>
+                <TableHead 
+                  className="sticky top-0 bg-card cursor-pointer hover:bg-accent w-[90px] text-right"
                   onClick={() => handleSort("weightKg")}
                 >
                   Kg<SortIcon field="weightKg" />
                 </TableHead>
                 <TableHead 
-                  className="sticky top-0 bg-card cursor-pointer hover:bg-accent"
+                  className="sticky top-0 bg-card cursor-pointer hover:bg-accent w-[80px] text-right"
                   onClick={() => handleSort("pricePerKg")}
                 >
                   $/kg<SortIcon field="pricePerKg" />
                 </TableHead>
                 <TableHead 
-                  className="sticky top-0 bg-card cursor-pointer hover:bg-accent"
+                  className="sticky top-0 bg-card cursor-pointer hover:bg-accent w-[100px] text-right"
                   onClick={() => handleSort("total")}
                 >
                   Total<SortIcon field="total" />
                 </TableHead>
-                <TableHead className="sticky top-0 bg-card">Baldes</TableHead>
-                <TableHead className="sticky top-0 bg-card text-right">Acción</TableHead>
+                <TableHead className="sticky top-0 bg-card w-[80px]">Baldes</TableHead>
+                <TableHead 
+                  className="sticky top-0 bg-card text-right w-[150px] cursor-pointer hover:bg-accent"
+                  onClick={() => handleSort("movementCount")}
+                >
+                  Movimientos<SortIcon field="movementCount" />
+                </TableHead>
               </TableRow>
             </TableHeader>
 
@@ -190,6 +204,13 @@ export default function MovementsTable({ rows, onVoid, onUpdatePrice }: Props) {
                   kg: movements.filter(m => m.status === "ok").reduce((sum, m) => sum + (m.weightKg || 0), 0),
                   total: movements.filter(m => m.status === "ok").reduce((sum, m) => sum + (m.total || 0), 0)
                 };
+                
+                // Calcular precio promedio por kg
+                const validPrices = movements.filter(m => m.status === "ok" && m.pricePerKg != null).map(m => m.pricePerKg!);
+                const averagePrice = validPrices.length > 0 
+                  ? Math.round(validPrices.reduce((sum, p) => sum + p, 0) / validPrices.length)
+                  : null;
+                
                 // Obtener el último movimiento para mostrar la fecha
                 const lastMovement = movements[0];
 
@@ -207,11 +228,16 @@ export default function MovementsTable({ rows, onVoid, onUpdatePrice }: Props) {
                         </span>
                       </TableCell>
                       <TableCell>{flavorName}</TableCell>
+                      <TableCell className="text-muted-foreground text-xs">{lastMovement.plu || "—"}</TableCell>
                       <TableCell className="text-right">{flavorTotals.kg.toFixed(3)} kg</TableCell>
-                      <TableCell></TableCell>
+                      <TableCell className="text-right font-semibold">
+                        {averagePrice != null ? `$${averagePrice}` : "—"}
+                      </TableCell>
                       <TableCell className="text-right font-bold">${flavorTotals.total.toLocaleString()}</TableCell>
                       <TableCell className={`font-bold text-sm ${getBaldeColor(flavorTotals.count)}`}>{flavorTotals.count} baldes</TableCell>
-                      <TableCell></TableCell>
+                      <TableCell className="text-right">
+                        <span className="text-xs text-muted-foreground">{movements.length} mov.</span>
+                      </TableCell>
                     </TableRow>
 
                     {/* Filas de movimientos (solo si está expandido) */}
@@ -226,6 +252,7 @@ export default function MovementsTable({ rows, onVoid, onUpdatePrice }: Props) {
                         >
                           <TableCell className="font-mono text-xs pl-8">{fmtTime(r.createdAt)}</TableCell>
                           <TableCell className="text-muted-foreground text-sm">{r.flavorName}</TableCell>
+                          <TableCell className="text-muted-foreground text-xs">{r.plu || "—"}</TableCell>
                           <TableCell>{r.weightKg != null ? r.weightKg.toFixed(3) : <span className="text-yellow-600">—</span>}</TableCell>
                           <TableCell>
                             {isEditingPrice ? (
@@ -273,17 +300,35 @@ export default function MovementsTable({ rows, onVoid, onUpdatePrice }: Props) {
                           <TableCell>{r.total != null ? `$${r.total}` : <span className="text-yellow-600">—</span>}</TableCell>
                           <TableCell className="font-mono text-xs">1 balde</TableCell>
                           <TableCell className="text-right">
-                            <Button
-                              type="button"
-                              variant="danger"
-                              size="sm"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onVoid(r.id);
-                              }}
-                            >
-                              🗑️
-                            </Button>
+                            <div className="flex gap-1 justify-end">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (onUpdatePrice) {
+                                    setEditingPriceId(r.id);
+                                    setEditingPriceValue(r.pricePerKg?.toString() || '');
+                                  }
+                                }}
+                                className="h-7 px-2 text-xs"
+                              >
+                                ✏️ Editar
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="danger"
+                                size="sm"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onVoid(r.id);
+                                }}
+                                className="h-7 px-2 text-xs"
+                              >
+                                🗑️ Eliminar
+                              </Button>
+                            </div>
                           </TableCell>
                         </TableRow>
                       );

@@ -4,6 +4,7 @@ export type Status = "ok" | "void" | "corrected";
 export type StockItem = {
   id: string;
   flavorName: string;
+  plu: string | null;
   totalKg: number;
   totalIn: number;
   totalOut: number;
@@ -28,6 +29,7 @@ export type Movement = {
   createdAt: string;      // ISO
   flow: Flow;             // in/out
   flavorName: string;     // guardamos name simple (sin FK para MVP)
+  plu: string | null;     // PLU del gusto
   barcode: string;
   raw: string;
   weightKg: number | null;

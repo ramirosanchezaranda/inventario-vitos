@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo, Fragment } from "react";
+import { useEffect, useState, useMemo, Fragment, useRef } from "react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Card } from "./ui/card";
@@ -34,7 +34,7 @@ type Props = {
   refreshTrigger?: number;
 };
 
-type SortField = "flavorName" | "countOut" | "totalOut" | "averagePricePerKgOut" | "totalPrice";
+type SortField = "flavorName" | "plu" | "countOut" | "totalOut" | "averagePricePerKgOut" | "totalPrice";
 type SortDirection = "asc" | "desc";
 
 type MovementSortField = "createdAt" | "flavorName" | "weightKg" | "pricePerKg" | "total";
@@ -45,10 +45,9 @@ const getBaldeColor = (count: number) => {
   return "text-green-600";
 };
 
-export default function OutflowWithClients({ rows, onVoid, selectedClient: propSelectedClient, onClientSelect, allClientMovements = [], refreshTrigger }: Props) {
+export default function OutflowWithClients({ rows, onVoid, selectedClient, onClientSelect, allClientMovements = [], refreshTrigger }: Props) {
   const [clients, setClients] = useState<Client[]>([]);
   const [newClientName, setNewClientName] = useState("");
-  const [selectedClient, setSelectedClient] = useState<Client | null>(propSelectedClient || null);
   const [clientMovements, setClientMovements] = useState<ClientMovement[]>([]);
   const [clientStockData, setClientStockData] = useState<StockItem[]>([]);
   const [editingClientId, setEditingClientId] = useState<string | null>(null);
@@ -82,6 +81,15 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
     variant?: "default" | "destructive";
     onConfirm: () => void;
   }>({ open: false, title: "", description: "", onConfirm: () => {} });
+
+  // Ref para tener siempre el cliente actual (evita problemas de closure)
+  const selectedClientRef = useRef<Client | null>(selectedClient);
+  
+  // Actualizar ref cuando cambia el cliente
+  useEffect(() => {
+    selectedClientRef.current = selectedClient;
+    console.log('🔄 Ref actualizada:', selectedClient?.name || 'ninguno');
+  }, [selectedClient]);
 
   const toggleFlavor = (flavorName: string) => {
     const newExpanded = new Set(expandedFlavors);
@@ -135,6 +143,10 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
         case "flavorName":
           aVal = a.flavorName;
           bVal = b.flavorName;
+          break;
+        case "plu":
+          aVal = a.plu ? parseInt(a.plu) : null;
+          bVal = b.plu ? parseInt(b.plu) : null;
           break;
         case "countOut":
           aVal = a.countOut;
@@ -248,12 +260,6 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
   }, []);
 
   useEffect(() => {
-    if (propSelectedClient !== undefined && propSelectedClient !== selectedClient) {
-      setSelectedClient(propSelectedClient);
-    }
-  }, [propSelectedClient]);
-
-  useEffect(() => {
     if (selectedClient) {
       refreshClientData(selectedClient.id);
     }
@@ -296,7 +302,6 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
           await deleteClient(client.id);
           setClients(clients.filter(c => c.id !== client.id));
           if (selectedClient?.id === client.id) {
-            setSelectedClient(null);
             onClientSelect?.(null);
             setClientMovements([]);
             setClientStockData([]);
@@ -322,7 +327,9 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
       setIsLoading(true);
       const updated = await updateClientName(clientId, newName.trim());
       setClients(clients.map(c => c.id === clientId ? updated : c));
-      setSelectedClient(updated);
+      if (selectedClient?.id === clientId) {
+        onClientSelect?.(updated);
+      }
       setEditingClientId(null);
       toast("Nombre actualizado");
     } catch (e: any) {
@@ -608,14 +615,21 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
       pdf.save(`cliente_${selectedClient.name}_${new Date().toISOString().split('T')[0]}.pdf`);
       
       console.log('PDF exportado para cliente:', selectedClient.id, selectedClient.name);
-      console.log('Movimientos del cliente:', clientMovements.length);
+      console.log('Movimientos del cliente:', movements.length);
       
-      // Solo registrar la exportación en auditoría (NO eliminar datos)
-      await createPdfExportAudit(selectedClient.id, clientMovements, []);
+      // Registrar la exportación en auditoría
+      await createPdfExportAudit(selectedClient.id, movements, []);
       console.log('Auditoría registrada');
       
+      // ELIMINAR los movimientos del cliente después de exportar
+      await deleteAllClientMovements(selectedClient.id);
+      console.log('Movimientos del cliente eliminados');
+      
+      // Refrescar datos del cliente para vaciar la tabla
+      await refreshClientData(selectedClient.id);
+      
       toast("PDF exportado correctamente", {
-        description: `${clientMovements.length} ventas exportadas - datos conservados`
+        description: `${movements.length} ventas exportadas y eliminadas de la cuenta`
       });
     } catch (e) {
       toast("Error al exportar PDF");
@@ -658,61 +672,78 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
             <>
               <div className="w-full border-t my-2" />
               <div className="flex flex-wrap gap-2 w-full">
-                {clients.map((client) => (
-                  <div
-                    key={client.id}
-                    className={`px-3 py-2 rounded border text-sm cursor-pointer transition flex items-center gap-2 ${
-                      selectedClient?.id === client.id
-                        ? "bg-primary text-primary-foreground border-primary"
-                        : "bg-card border-border hover:bg-accent"
-                    }`}
-                    onClick={() => {
-                      setSelectedClient(client);
-                      onClientSelect?.(client);
-                    }}
-                  >
-                    <span className="flex-1">
-                      {client.name}
-                    </span>
-                    {selectedClient?.id === client.id && (
-                      <>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-6 px-2"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setEditingClientId(client.id);
-                            setEditingName(client.name);
-                          }}
-                          disabled={isLoading}
-                        >
-                          ✏️
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="danger"
-                          className="h-6 px-2"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDeleteClient(client);
-                          }}
-                          disabled={isLoading}
-                        >
-                          🗑️
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                ))}
+                {clients.map((client) => {
+                  // Contar movimientos pendientes de este cliente
+                  const clientPendingMovements = allClientMovements?.filter(
+                    m => m.clientId === client.id && m.flow === 'out'
+                  ) || [];
+                  const pendingCount = clientPendingMovements.length;
+
+                  return (
+                    <div key={client.id} className="flex flex-col">
+                      <div
+                        className={`px-3 py-2 rounded border text-sm cursor-pointer transition flex items-center gap-2 ${
+                          selectedClient?.id === client.id
+                            ? "bg-primary text-primary-foreground border-primary"
+                            : "bg-card border-border hover:bg-accent"
+                        }`}
+                        onClick={() => {
+                          console.log('🔵 Click en cliente:', client.name, client.id);
+                          console.log('🔵 Cliente actualmente seleccionado:', selectedClient?.id);
+                          console.log('🔵 Callback onClientSelect existe:', !!onClientSelect);
+                          if (onClientSelect) {
+                            onClientSelect(client);
+                          }
+                        }}
+                      >
+                        <span className="flex-1">
+                          {client.name}
+                        </span>
+                        {selectedClient?.id === client.id && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 px-2"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEditingClientId(client.id);
+                                setEditingName(client.name);
+                              }}
+                              disabled={isLoading}
+                            >
+                              ✏️
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              className="h-6 px-2"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteClient(client);
+                              }}
+                              disabled={isLoading}
+                            >
+                              🗑️
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                      {pendingCount > 0 && (
+                        <div className="text-xs text-muted-foreground mt-1 px-2">
+                          📋 Exportación pendiente: {pendingCount} balde{pendingCount !== 1 ? 's' : ''}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
                 {selectedClient && (
                   <button
                     className="px-3 py-2 rounded border text-sm bg-red-800 text-white border-red-900 hover:bg-red-900 cursor-pointer"
                     onClick={() => {
-                      setSelectedClient(null);
+                      onClientSelect?.(null);
                       setClientMovements([]);
                       setClientStockData([]);
-                      onClientSelect?.(null);
                     }}
                   >
                     ✕ Limpiar selección
@@ -782,30 +813,41 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
                       Gusto<SortIcon field="flavorName" currentField={sortField} direction={sortDirection} />
                     </TableHead>
                     <TableHead 
-                      className="sticky top-0 bg-card text-right cursor-pointer hover:bg-accent"
+                      className="sticky top-0 bg-card w-[70px] cursor-pointer hover:bg-accent"
+                      onClick={() => handleSort("plu")}
+                    >
+                      N° PLU<SortIcon field="plu" currentField={sortField} direction={sortDirection} />
+                    </TableHead>
+                    <TableHead 
+                      className="sticky top-0 bg-card text-right cursor-pointer hover:bg-accent w-[90px]"
                       onClick={() => handleSort("totalOut")}
                     >
                       Kg<SortIcon field="totalOut" currentField={sortField} direction={sortDirection} />
                     </TableHead>
                     <TableHead 
-                      className="sticky top-0 bg-card text-right cursor-pointer hover:bg-accent"
+                      className="sticky top-0 bg-card text-right cursor-pointer hover:bg-accent w-[80px]"
                       onClick={() => handleSort("averagePricePerKgOut")}
                     >
                       $/kg<SortIcon field="averagePricePerKgOut" currentField={sortField} direction={sortDirection} />
                     </TableHead>
                     <TableHead 
-                      className="sticky top-0 bg-card text-right cursor-pointer hover:bg-accent"
+                      className="sticky top-0 bg-card text-right cursor-pointer hover:bg-accent w-[100px]"
                       onClick={() => handleSort("totalPrice")}
                     >
                       Total<SortIcon field="totalPrice" currentField={sortField} direction={sortDirection} />
                     </TableHead>
                     <TableHead 
-                      className="sticky top-0 bg-card text-right cursor-pointer hover:bg-accent"
+                      className="sticky top-0 bg-card text-right cursor-pointer hover:bg-accent w-[80px]"
                       onClick={() => handleSort("countOut")}
                     >
                       Baldes<SortIcon field="countOut" currentField={sortField} direction={sortDirection} />
                     </TableHead>
-                    <TableHead className="sticky top-0 bg-card text-center">Acciones</TableHead>
+                    <TableHead 
+                      className="sticky top-0 bg-card text-center w-[120px] cursor-pointer hover:bg-accent"
+                      onClick={() => handleSort("countOut")}
+                    >
+                      Movimientos<SortIcon field="countOut" currentField={sortField} direction={sortDirection} />
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
 
@@ -836,6 +878,7 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
                               </span>
                               <div className="text-sm font-medium text-foreground mt-1">{item.flavorName}</div>
                             </TableCell>
+                            <TableCell className="text-muted-foreground text-xs">{item.plu || "—"}</TableCell>
                             <TableCell className="text-right">{item.totalOut.toFixed(3)} kg</TableCell>
                             <TableCell className="text-right">
                               {item.averagePricePerKgOut ? `$${item.averagePricePerKgOut}` : "—"}
@@ -855,8 +898,9 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
                                   handleDeleteFlavorMovements(item.flavorName);
                                 }}
                                 disabled={isLoading}
+                                className="h-7 px-2 text-xs"
                               >
-                                🗑️
+                                🗑️ Eliminar
                               </Button>
                             </TableCell>
                           </TableRow>
@@ -874,6 +918,7 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
                                 <TableCell className="font-mono text-xs pl-8">
                                   {fmtTime(m.createdAt)}
                                 </TableCell>
+                                <TableCell className="text-muted-foreground text-xs">{m.plu || "—"}</TableCell>
                                 <TableCell className="text-right">
                                   {m.weightKg != null ? m.weightKg.toFixed(3) : <span className="text-yellow-600">—</span>}
                                 </TableCell>

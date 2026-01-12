@@ -45,6 +45,15 @@ export default function App() {
   const [showClientAlert, setShowClientAlert] = useState(false);
   const [clientRefreshTrigger, setClientRefreshTrigger] = useState(0);
 
+  // Ref para tener siempre el cliente actual en el keyboard handler
+  const selectedOutflowClientRef = useRef<Client | null>(null);
+
+  // Log cuando cambia el cliente seleccionado
+  useEffect(() => {
+    console.log('🟢 selectedOutflowClient cambió a:', selectedOutflowClient?.name, selectedOutflowClient?.id);
+    selectedOutflowClientRef.current = selectedOutflowClient; // Actualizar ref
+  }, [selectedOutflowClient]);
+
   const scanBufferRef = useRef<string>("");
   const lastKeyTsRef = useRef<number>(0);
   const scanLikelyRef = useRef<boolean>(false);
@@ -237,7 +246,7 @@ export default function App() {
 
     // Si hay cliente seleccionado en salida, guardar en client_movements
     if (flow === "out" && selectedOutflowClient) {
-      // PASO 1: Verificar si el balde existe en ENTRADA
+      // Verificar si el balde existe en ENTRADA
       const { data: existingInflow, error: checkError } = await supabase
         .from('movements')
         .select('id')
@@ -253,25 +262,15 @@ export default function App() {
         return;
       }
 
-      // PASO 2: Si NO existe en entrada, agregarlo automáticamente
+      // Si NO existe en entrada, RECHAZAR
       if (!existingInflow) {
-        console.log(`⚠️ Balde no existe en ENTRADA. Agregando automáticamente...`);
-        await insertMovement({
-          flow: 'in',
-          flavorName: selectedFlavor,
-          barcode,
-          raw: barcode,
-          weightKg: ticketWeightKg,
-          pricePerKg: ticketPricePerKg,
-          total,
-          status: 'ok'
+        toast("❌ Balde no existe en stock", {
+          description: `${selectedFlavor} debe registrarse primero en ENTRADA`
         });
-        toast("ℹ️ Balde agregado a entrada automáticamente", {
-          description: `${selectedFlavor} (${ticketWeightKg.toFixed(3)} kg) creado en entrada`
-        });
+        return;
       }
 
-      // PASO 3: Guardar en salida del cliente
+      // Guardar en salida del cliente
       const clientSaved = await insertClientMovement(selectedOutflowClient.id, {
         flow: ticketFlow,
         flavorName: selectedFlavor,
@@ -379,22 +378,15 @@ export default function App() {
         return;
       }
 
-      // Si NO existe en entrada, agregarlo automáticamente
+      // Si NO existe en entrada, RECHAZAR
       if (!existingInflow) {
-        console.log(`⚠️ Balde no existe en ENTRADA. Agregando automáticamente...`);
-        await insertMovement({
-          flow: 'in',
-          flavorName: selectedFlavor,
-          barcode: pendingScan.barcode,
-          raw: pendingScan.raw,
-          weightKg: pendingScan.weightKg,
-          pricePerKg: ticketPricePerKg,
-          total,
-          status: 'ok'
+        toast("❌ Balde no existe en stock", {
+          description: `${selectedFlavor} debe registrarse primero en ENTRADA`
         });
-        toast("ℹ️ Balde agregado a entrada", {
-          description: `${selectedFlavor} (${pendingScan.weightKg?.toFixed(3) || '?'} kg) creado automáticamente`
-        });
+        setPendingScan(null);
+        setUiState("armed");
+        setMessage("Balde rechazado. Esperando siguiente escaneo...");
+        return;
       }
 
       const clientSaved = await insertClientMovement(selectedOutflowClient.id, {
@@ -560,8 +552,9 @@ export default function App() {
             return;
           }
           
-          if (flow === "out" && !selectedOutflowClient) {
-            // Verificar que hay cliente seleccionado en salida
+          if (flow === "out" && !selectedOutflowClientRef.current) {
+            // Verificar que hay cliente seleccionado en salida usando la ref
+            console.log('❌ No hay cliente en ref:', selectedOutflowClientRef.current);
             setUiState("error");
             setMessage("Seleccioná un cliente antes de escanear en Salida.");
             toast("Falta cliente", { description: "Debés seleccionar un cliente antes de escanear en Salida." });
@@ -579,43 +572,134 @@ export default function App() {
             let saved: Movement | ClientMovement;
 
             // Si hay cliente seleccionado en salida, guardar en client_movements
-            if (flow === "out" && selectedOutflowClient) {
-              // PASO 1: Verificar si el balde existe en ENTRADA
-              const { data: existingInflow, error: checkError } = await supabase
+            if (flow === "out" && selectedOutflowClientRef.current) {
+              // Verificar si el balde existe en ENTRADA con barcode exacto
+              console.log('=== VERIFICACIÓN DE BALDE EN ENTRADA ===');
+              console.log('Buscando barcode:', parsed.barcode);
+              console.log('Flavor esperado:', effectiveFlavor);
+              console.log('Peso esperado:', parsed.weightKg);
+              console.log('Precio esperado:', currentPricePerKg);
+
+              const { data: inflowData, error: checkError } = await supabase
                 .from('movements')
-                .select('id')
+                .select('id, barcode, flavor_name, weight_kg, price_per_kg')
                 .eq('flow', 'in')
                 .eq('barcode', parsed.barcode)
-                .eq('flavor_name', effectiveFlavor)
-                .eq('status', 'ok')
-                .maybeSingle();
+                .eq('status', 'ok');
 
               if (checkError) {
-                console.error('Error al verificar balde en entrada:', checkError);
-                toast("Error", { description: "No se pudo verificar el balde en entrada" });
+                console.error('Error de Supabase:', JSON.stringify(checkError, null, 2));
+                console.error('Error message:', checkError.message);
+                console.error('Error code:', checkError.code);
+                toast("Error", { description: `Error DB: ${checkError.message}` });
                 return;
               }
 
-              // PASO 2: Si NO existe en entrada, agregarlo automáticamente
-              if (!existingInflow) {
-                console.log(`⚠️ Balde no existe en ENTRADA. Agregando automáticamente...`);
-                await insertMovement({
-                  flow: 'in',
-                  flavorName: effectiveFlavor,
-                  barcode: parsed.barcode,
-                  raw: parsed.raw,
-                  weightKg: parsed.weightKg,
-                  pricePerKg: currentPricePerKg,
-                  total,
-                  status: 'ok'
+              console.log('Registros encontrados:', inflowData);
+
+              // Si NO existe barcode en entrada, RECHAZAR
+              if (!inflowData || inflowData.length === 0) {
+                console.log('❌ Barcode no encontrado en entrada');
+                toast("❌ Balde no existe en stock", {
+                  description: `Barcode ${parsed.barcode} debe registrarse primero en ENTRADA`
                 });
-                toast("ℹ️ Balde agregado a entrada", {
-                  description: `${effectiveFlavor} (${parsed.weightKg?.toFixed(3) || '?'} kg) creado automáticamente`
-                });
+                setMessage("Balde rechazado. Escaneá el próximo ticket.");
+                setUiState("armed");
+                return;
               }
 
-              // PASO 3: Guardar en salida del cliente
-              const clientSaved = await insertClientMovement(selectedOutflowClient.id, {
+              const existingInflow = inflowData[0];
+              
+              if (!existingInflow) {
+                console.log('❌ No hay datos del registro de entrada');
+                toast("❌ Error al leer entrada", {
+                  description: "No se pudieron obtener los datos del balde en entrada"
+                });
+                setMessage("Error al verificar. Escaneá otro ticket.");
+                setUiState("armed");
+                return;
+              }
+              
+              console.log('Entrada encontrada:', existingInflow);
+
+              // Verificar que los datos coincidan exactamente
+              const flavorMatch = existingInflow.flavor_name === effectiveFlavor;
+              const weightMatch = Math.abs((existingInflow.weight_kg || 0) - (parsed.weightKg || 0)) < 0.001;
+              const priceMatch = Math.abs((existingInflow.price_per_kg || 0) - (currentPricePerKg || 0)) < 0.01;
+
+              console.log('Verificación de coincidencia:', {
+                barcode: parsed.barcode,
+                flavorMatch,
+                weightMatch,
+                priceMatch,
+                entrada: {
+                  flavor: existingInflow.flavor_name,
+                  weight: existingInflow.weight_kg,
+                  price: existingInflow.price_per_kg
+                },
+                salida: {
+                  flavor: effectiveFlavor,
+                  weight: parsed.weightKg,
+                  price: currentPricePerKg
+                }
+              });
+
+              if (!flavorMatch) {
+                toast("❌ Gusto no coincide", {
+                  description: `Entrada: ${existingInflow.flavor_name}, Escaneado: ${effectiveFlavor}`
+                });
+                setMessage("Gusto no coincide con entrada. Escaneá otro ticket.");
+                setUiState("armed");
+                return;
+              }
+
+              if (!weightMatch) {
+                toast("❌ Peso no coincide", {
+                  description: `Entrada: ${existingInflow.weight_kg?.toFixed(3)} kg, Escaneado: ${parsed.weightKg?.toFixed(3)} kg`
+                });
+                setMessage("Peso no coincide con entrada. Escaneá otro ticket.");
+                setUiState("armed");
+                return;
+              }
+
+              // Contar cuántos baldes hay en entrada con este barcode
+              const entryCount = inflowData.length;
+              
+              // Contar cuántos ya se dieron de salida con este barcode
+              console.log('Contando salidas con barcode:', parsed.barcode);
+              const { data: outflowData, error: usedError } = await supabase
+                .from('client_movements')
+                .select('id, barcode, created_at')
+                .eq('barcode', parsed.barcode)
+                .eq('flow', 'out');
+
+              if (usedError) {
+                console.error('Error verificando uso previo:', usedError);
+              }
+
+              const outflowCount = outflowData?.length || 0;
+              const availableStock = entryCount - outflowCount;
+
+              console.log('Stock disponible:', {
+                entradas: entryCount,
+                salidas: outflowCount,
+                disponibles: availableStock
+              });
+
+              if (availableStock <= 0) {
+                console.log('❌ No hay stock disponible');
+                toast("❌ Sin stock disponible", {
+                  description: `Hay ${entryCount} en entrada y ${outflowCount} ya dados de salida`
+                });
+                setMessage("Sin stock. Escaneá otro balde.");
+                setUiState("armed");
+                return;
+              }
+
+              console.log(`✅ Balde disponible para salida (${availableStock} disponibles)`);
+
+              // Guardar en salida del cliente
+              const clientSaved = await insertClientMovement(selectedOutflowClientRef.current.id, {
                 flow: ticketFlow,
                 flavorName: effectiveFlavor,
                 barcode: parsed.barcode,
@@ -830,7 +914,18 @@ export default function App() {
               ) : flow === "monthly" ? (
                 <MonthlyControl movements={allMovements} clients={clients} clientMovements={allClientMovements} />
               ) : flow === "out" ? (
-                <OutflowWithClients rows={rows} onVoid={onVoid} selectedClient={selectedOutflowClient} onClientSelect={setSelectedOutflowClient} allClientMovements={allClientMovements} refreshTrigger={clientRefreshTrigger} />
+                <OutflowWithClients 
+                  key={selectedOutflowClient?.id || 'no-client'} 
+                  rows={rows} 
+                  onVoid={onVoid} 
+                  selectedClient={selectedOutflowClient} 
+                  onClientSelect={(client) => {
+                    console.log('🟡 App.tsx recibió onClientSelect:', client?.name, client?.id);
+                    setSelectedOutflowClient(client);
+                  }} 
+                  allClientMovements={allClientMovements} 
+                  refreshTrigger={clientRefreshTrigger} 
+                />
               ) : (
                 <MovementsTable rows={rows} onVoid={onVoid} onUpdatePrice={onUpdatePrice} />
               )}

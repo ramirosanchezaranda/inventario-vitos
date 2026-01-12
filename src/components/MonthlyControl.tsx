@@ -3,7 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { Button } from "./ui/button";
 import { ConfirmDialog } from "./ui/confirm-dialog";
 import type { Movement, Client, ClientMovement } from "../lib/types";
-import { voidMovement, insertMovement, listPdfExports, revertPdfExport } from "../lib/db";
+import { voidMovement, insertMovement, listPdfExports, revertPdfExport, deletePdfExport } from "../lib/db";
 import { toast } from "./ui/sonner";
 
 type Props = {
@@ -64,6 +64,7 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
     open: boolean;
     title: string;
     description: string;
+    confirmLabel?: string;
     onConfirm: () => void;
   }>({ open: false, title: "", description: "", onConfirm: () => {} });
 
@@ -98,6 +99,7 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
       open: true,
       title: "Recuperar exportación",
       description: "¿Recuperar esta exportación de PDF? Los baldes volverán a estar disponibles.",
+      confirmLabel: "Recuperar",
       onConfirm: async () => {
         setConfirmDialog(d => ({ ...d, open: false }));
         setIsLoading(true);
@@ -112,6 +114,34 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
           calculateStats();
         } catch (e) {
           toast("Error al revertir exportación");
+          console.error(e);
+        } finally {
+          setIsLoading(false);
+        }
+      }
+    });
+  }
+
+  async function handleDeletePdfExport(auditId: string) {
+    setConfirmDialog({
+      open: true,
+      title: "Eliminar exportación",
+      description: "¿Eliminar definitivamente esta exportación? Esta acción no se puede deshacer y la venta se perderá del historial.",
+      confirmLabel: "Eliminar",
+      onConfirm: async () => {
+        setConfirmDialog(d => ({ ...d, open: false }));
+        setIsLoading(true);
+        try {
+          await deletePdfExport(auditId);
+          toast("❌ Exportación eliminada", {
+            description: "La venta ha sido eliminada definitivamente del historial"
+          });
+          
+          // Recargar exports y stats
+          await loadPdfExports();
+          calculateStats();
+        } catch (e) {
+          toast("Error al eliminar exportación");
           console.error(e);
         } finally {
           setIsLoading(false);
@@ -728,6 +758,18 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
                                         >
                                           ↩️ Recuperar
                                         </Button>
+                                        <Button
+                                          size="sm"
+                                          variant="destructive"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleDeletePdfExport(exp.exportId);
+                                          }}
+                                          disabled={isLoading}
+                                          title="Eliminar definitivamente esta exportación"
+                                        >
+                                          🗑️ Eliminar
+                                        </Button>
                                       </div>
                                     </div>
                                     
@@ -783,7 +825,7 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
         description={confirmDialog.description}
         onConfirm={confirmDialog.onConfirm}
         onCancel={() => setConfirmDialog(d => ({ ...d, open: false }))}
-        confirmLabel="Recuperar"
+        confirmLabel={confirmDialog.confirmLabel || "Confirmar"}
         cancelLabel="Cancelar"
       />
     </div>
