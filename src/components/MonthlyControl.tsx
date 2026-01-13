@@ -748,7 +748,7 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
                                         </span>
                                         <Button
                                           size="sm"
-                                          className="bg-orange-600 hover:bg-orange-700"
+                                          className="bg-green-600 hover:bg-green-700"
                                           onClick={(e) => {
                                             e.stopPropagation();
                                             handleRevertPdfExport(exp.exportId, client.clientId);
@@ -760,6 +760,7 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
                                         </Button>
                                         <Button
                                           size="sm"
+                                           className="bg-red-600 hover:bg-red-700"
                                           variant="destructive"
                                           onClick={(e) => {
                                             e.stopPropagation();
