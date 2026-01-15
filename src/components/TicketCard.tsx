@@ -61,12 +61,12 @@ export default function TicketCard(p: Props) {
         </div>
 
         <div className="rounded-lg border p-4 space-y-2">
-          <div className="text-sm text-muted-foreground">Gusto</div>
-          <div className="text-2xl font-semibold">{p.flavorName ?? "—"}</div>
+          <div className="text-sm font-medium text-muted-foreground">Gusto</div>
+          <div className="text-2xl font-bold">{p.flavorName ?? "—"}</div>
 
           <div className="grid grid-cols-3 gap-3 pt-3">
             <div>
-              <div className="text-sm text-muted-foreground">Peso (kg)</div>
+              <div className="text-sm font-medium text-muted-foreground">Peso (kg)</div>
               <Input
                 inputMode="decimal"
                 placeholder="Ej: 5.250"
@@ -93,7 +93,7 @@ export default function TicketCard(p: Props) {
             </div>
 
             <div>
-              <div className="text-sm text-muted-foreground">$/kg</div>
+              <div className="text-sm font-medium text-muted-foreground">$/kg</div>
               <Input
                 inputMode="numeric"
                 placeholder="Ej: 9500"
@@ -110,7 +110,7 @@ export default function TicketCard(p: Props) {
             </div>
 
             <div>
-              <div className="text-sm text-muted-foreground">Total</div>
+              <div className="text-sm font-medium text-muted-foreground">Total</div>
               <Input
                 inputMode="numeric"
                 placeholder="Ej: 49875"
@@ -137,8 +137,8 @@ export default function TicketCard(p: Props) {
           </div>
 
           <div className="pt-3">
-            <div className="text-sm text-muted-foreground">Código (auto-generado)</div>
-            <div className="font-mono text-sm break-all bg-muted p-2 rounded">{p.barcode ?? "—"}</div>
+            <div className="text-sm font-medium text-muted-foreground">Código (auto-generado)</div>
+            <div className="font-mono text-sm font-medium break-all bg-muted p-2 rounded">{p.barcode ?? "—"}</div>
           </div>
 
           <div className="pt-3">
@@ -147,7 +147,7 @@ export default function TicketCard(p: Props) {
                 variant="success"
                 size="lg"
                 onClick={handleManualAdd}
-                className="w-full"
+                className="w-full font-semibold"
                 disabled={!p.flavorName || !p.weightKg || !p.pricePerKg}
               >
                 Agregar Manualmente
@@ -157,7 +157,7 @@ export default function TicketCard(p: Props) {
                 variant="secondary"
                 size="lg"
                 onClick={() => setIsEditing(true)}
-                className="w-full"
+                className="w-full font-semibold"
               >
                 Editar
               </Button>
@@ -166,7 +166,7 @@ export default function TicketCard(p: Props) {
         </div>
 
         {p.message ? (
-          <div className="text-sm text-muted-foreground" aria-live="polite">
+          <div className="text-sm font-medium text-muted-foreground" aria-live="polite">
             {p.message}
           </div>
         ) : null}

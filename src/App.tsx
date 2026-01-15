@@ -555,7 +555,7 @@ export default function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedFlavor, flow, ticketPricePerKg, flavors]);
+  }, [selectedFlavor, flow, ticketPricePerKg, flavors, selectedOutflowClient, allClientMovements, ticketFlow]);
 
   async function onVoid(id: string, fromClientMovements: boolean = false) {
     if (fromClientMovements) {
@@ -724,8 +724,8 @@ export default function App() {
     <div className="min-h-screen p-4">
       <div className="mb-4 flex items-center justify-between">
         <div>
-          <div className="text-lg font-semibold">Helado Scan</div>
-          <div className="text-xs text-muted-foreground">Elegí gusto → escaneá → se guarda</div>
+          <div className="text-lg font-bold">Helado Scan</div>
+          <div className="text-sm font-medium text-muted-foreground">Elegí gusto → escaneá → se guarda</div>
         </div>
         <div className="flex gap-2 items-center">
           <Button 
@@ -831,19 +831,19 @@ export default function App() {
                       <h3 className="font-bold text-sm mb-2 text-foreground">📊 Stock General</h3>
                       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2">
                         <div className="bg-card rounded-lg border border-border p-2">
-                          <div className="text-[10px] text-muted-foreground">Total Baldes Disponibles</div>
+                          <div className="text-xs font-medium text-muted-foreground">Total Baldes Disponibles</div>
                           <div className="text-base font-bold text-foreground">{stockTotals.totalBaldes}</div>
                         </div>
                         <div className="bg-card rounded-lg border border-border p-2">
-                          <div className="text-[10px] text-muted-foreground">Peso Total Disponible</div>
+                          <div className="text-xs font-medium text-muted-foreground">Peso Total Disponible</div>
                           <div className="text-base font-bold text-foreground">{stockTotals.totalKg.toFixed(1)} kg</div>
                         </div>
                         <div className="bg-card rounded-lg border border-border p-2">
-                          <div className="text-[10px] text-muted-foreground">Valor Total Stock (Entrada)</div>
+                          <div className="text-xs font-medium text-muted-foreground">Valor Total Stock (Entrada)</div>
                           <div className="text-base font-bold text-green-600">${stockTotals.totalPriceIn.toLocaleString()}</div>
                         </div>
                         <div className="bg-card rounded-lg border border-border p-2">
-                          <div className="text-[10px] text-muted-foreground">Valor Total Salidas</div>
+                          <div className="text-xs font-medium text-muted-foreground">Valor Total Salidas</div>
                           <div className="text-base font-bold text-red-600">${stockTotals.totalPriceOut.toLocaleString()}</div>
                         </div>
                       </div>
@@ -858,7 +858,7 @@ export default function App() {
               ) : flow === "out" ? (
                 <OutflowWithClients rows={rows} onVoid={onVoid} selectedClient={selectedOutflowClient} onClientSelect={setSelectedOutflowClient} allClientMovements={allClientMovements} refreshTrigger={clientRefreshTrigger} />
               ) : (
-                <MovementsTable rows={rows} onVoid={onVoid} />
+                <MovementsTable rows={rows} onVoid={onVoid} allFlavors={flavors} />
               )}
             </div>
           </div>

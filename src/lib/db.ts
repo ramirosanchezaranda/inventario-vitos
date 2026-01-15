@@ -242,6 +242,12 @@ export async function deleteFlavorMovements(flavorName: string): Promise<number>
 }
 
 export async function getStock(): Promise<StockItem[]> {
+  // Obtener todos los gustos activos primero
+  const { data: allFlavors } = await supabase
+    .from('flavors')
+    .select('*')
+    .eq('is_active', true);
+
   const { data: allIn } = await supabase
     .from('movements')
     .select('*')
@@ -274,7 +280,18 @@ export async function getStock(): Promise<StockItem[]> {
     pricesOut: number[];
   }>();
 
-  // NO inicializar todos los sabores, solo los que tienen movimientos
+  // Inicializar TODOS los gustos activos con valores en 0
+  for (const flavor of (allFlavors || [])) {
+    stockMap.set(flavor.name, {
+      totalIn: 0,
+      totalOut: 0,
+      countIn: 0,
+      countOut: 0,
+      lastUpdated: new Date().toISOString(),
+      pricesIn: [],
+      pricesOut: []
+    });
+  }
 
   // Contar entradas (cada escaneo = 1 balde)
   for (const m of (allIn || [])) {

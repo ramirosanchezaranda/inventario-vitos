@@ -32,7 +32,7 @@ type Props = {
   refreshTrigger?: number;
 };
 
-type SortField = "flavorName" | "countOut" | "totalOut" | "averagePricePerKgOut" | "totalPrice";
+type SortField = "flavorName" | "countOut" | "totalOut" | "averagePricePerKgOut" | "totalPrice" | "createdAt";
 type SortDirection = "asc" | "desc";
 
 type MovementSortField = "createdAt" | "flavorName" | "weightKg" | "pricePerKg" | "total";
@@ -136,6 +136,10 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
         case "totalPrice":
           aVal = a.totalOut * (a.averagePricePerKgOut || 0);
           bVal = b.totalOut * (b.averagePricePerKgOut || 0);
+          break;
+        case "createdAt":
+          aVal = new Date(a.lastUpdated).getTime();
+          bVal = new Date(b.lastUpdated).getTime();
           break;
         default:
           aVal = a.flavorName;
@@ -737,6 +741,12 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
                   <TableRow>
                     <TableHead 
                       className="sticky top-0 bg-card cursor-pointer hover:bg-accent"
+                      onClick={() => handleSort("createdAt")}
+                    >
+                      Fecha/Hora<SortIcon field="createdAt" currentField={sortField} direction={sortDirection} />
+                    </TableHead>
+                    <TableHead 
+                      className="sticky top-0 bg-card cursor-pointer hover:bg-accent"
                       onClick={() => handleSort("flavorName")}
                     >
                       Gusto<SortIcon field="flavorName" currentField={sortField} direction={sortDirection} />
@@ -772,7 +782,7 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
                 <TableBody>
                   {sortedStockData.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={6} className="text-center text-sm text-muted-foreground py-8">
+                      <TableCell colSpan={7} className="text-center text-sm text-muted-foreground py-8">
                         Sin ventas todavía
                       </TableCell>
                     </TableRow>
@@ -793,10 +803,10 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
                             <TableCell className="font-mono text-xs">
                               <span className="flex items-center gap-2">
                                 <span className="text-lg">{isExpanded ? "▼" : "▶"}</span>
-                                <span>{lastMovement ? fmtTime(lastMovement.createdAt) : ""}</span>
+                                <span>{lastMovement ? fmtTime(lastMovement.createdAt) : "—"}</span>
                               </span>
-                              <div className="text-sm font-medium text-foreground mt-1">{item.flavorName}</div>
                             </TableCell>
+                            <TableCell className="font-semibold">{item.flavorName}</TableCell>
                             <TableCell className="text-right">{item.totalOut.toFixed(3)} kg</TableCell>
                             <TableCell className="text-right">
                               {item.averagePricePerKgOut ? `$${item.averagePricePerKgOut}` : "—"}
@@ -828,6 +838,9 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
                               <TableCell className="font-mono text-xs pl-8">
                                 {fmtTime(m.createdAt)}
                               </TableCell>
+                              <TableCell className="text-sm text-muted-foreground">
+                                {m.flavorName}
+                              </TableCell>
                               <TableCell className="text-right">
                                 {m.weightKg != null ? m.weightKg.toFixed(3) : "—"}
                               </TableCell>
@@ -837,8 +850,8 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient: propS
                               <TableCell className="text-right">
                                 {m.total != null ? `$${m.total}` : "—"}
                               </TableCell>
-                              <TableCell className="font-mono text-xs break-all text-sm text-muted-foreground">
-                                {m.barcode}
+                              <TableCell className="text-center text-muted-foreground text-sm">
+                                1 balde
                               </TableCell>
                               <TableCell className="text-center">
                                 <Button

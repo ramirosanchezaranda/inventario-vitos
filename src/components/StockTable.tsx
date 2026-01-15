@@ -167,12 +167,12 @@ export default function StockTable({ items, onDelete }: Props) {
 
               return (
                 <TableRow key={item.id}>
-                  <TableCell className="font-medium">{item.flavorName}</TableCell>
+                  <TableCell className="font-semibold">{item.flavorName}</TableCell>
                   <TableCell className="font-semibold text-green-600">
-                    {baldesIn} {baldesIn === 1 ? "balde" : "baldes"} <span className="text-muted-foreground text-sm">({item.totalIn.toFixed(3)} kg)</span>
+                    {baldesIn} {baldesIn === 1 ? "balde" : "baldes"} <span className="font-medium text-sm">({item.totalIn.toFixed(3)} kg)</span>
                   </TableCell>
                   <TableCell className="font-semibold text-red-600">
-                    {baldesOut} {baldesOut === 1 ? "balde" : "baldes"} <span className="text-muted-foreground text-sm">({item.totalOut.toFixed(3)} kg)</span>
+                    {baldesOut} {baldesOut === 1 ? "balde" : "baldes"} <span className="font-medium text-sm">({item.totalOut.toFixed(3)} kg)</span>
                   </TableCell>
                   <TableCell className={item.totalKg < 0 ? "text-red-600 font-bold" : "font-bold text-lg"}>
                     {item.totalKg.toFixed(3)} kg
@@ -184,14 +184,14 @@ export default function StockTable({ items, onDelete }: Props) {
                   </TableCell>
                   <TableCell className="text-green-600 font-semibold">{totalPriceIn != null ? `$${totalPriceIn.toLocaleString()}` : "—"}</TableCell>
                   <TableCell className="text-red-600 font-semibold">{totalPriceOut != null ? `$${totalPriceOut.toLocaleString()}` : "—"}</TableCell>
-                  <TableCell className="font-mono text-xs">{dateStr} {timeStr}</TableCell>
+                  <TableCell className="font-mono text-sm font-medium">{dateStr} {timeStr}</TableCell>
                   <TableCell>
                     {onDelete && (
                       <Button
                         size="sm"
                         variant="danger"
                         onClick={() => onDelete(item.flavorName)}
-                        className="h-8 px-2 text-xs"
+                        className="h-8 px-3 text-sm font-semibold"
                       >
                         Eliminar
                       </Button>
@@ -203,7 +203,7 @@ export default function StockTable({ items, onDelete }: Props) {
 
             {items.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={9} className="text-center text-sm text-muted-foreground py-10">
+                <TableCell colSpan={9} className="text-center text-base font-medium text-muted-foreground py-10">
                   Sin stock todavía
                 </TableCell>
               </TableRow>

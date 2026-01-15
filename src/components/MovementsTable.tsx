@@ -1,16 +1,17 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
-import type { Movement } from "../lib/types";
+import type { Flavor, Movement } from "../lib/types";
 import { fmtTime } from "../lib/utils";
 import { useMemo, useState } from "react";
 
 type Props = {
   rows: Movement[];
   onVoid: (id: string) => void;
+  allFlavors?: Flavor[];
 };
 
-type SortField = "createdAt" | "flavorName" | "weightKg" | "pricePerKg" | "total";
+type SortField = "createdAt" | "flavorName" | "weightKg" | "pricePerKg" | "total" | "baldes";
 type SortDirection = "asc" | "desc";
 
 const getBaldeColor = (count: number) => {
@@ -19,10 +20,17 @@ const getBaldeColor = (count: number) => {
   return "text-green-600";
 };
 
-export default function MovementsTable({ rows, onVoid }: Props) {
+export default function MovementsTable({ rows, onVoid, allFlavors = [] }: Props) {
   const [sortField, setSortField] = useState<SortField>("createdAt");
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
   const [expandedFlavors, setExpandedFlavors] = useState<Set<string>>(new Set());
+  const [showMissingFlavors, setShowMissingFlavors] = useState(false);
+
+  // Calcular gustos que no están en los movimientos actuales
+  const missingFlavors = useMemo(() => {
+    const presentFlavors = new Set(rows.map(r => r.flavorName));
+    return allFlavors.filter(f => !presentFlavors.has(f.name));
+  }, [rows, allFlavors]);
 
   const toggleFlavor = (flavorName: string) => {
     const newExpanded = new Set(expandedFlavors);
@@ -100,6 +108,10 @@ export default function MovementsTable({ rows, onVoid }: Props) {
         // Usar el último/primer movimiento según dirección
         aVal = new Date(movementsA[sortDirection === "desc" ? 0 : movementsA.length - 1].createdAt).getTime();
         bVal = new Date(movementsB[sortDirection === "desc" ? 0 : movementsB.length - 1].createdAt).getTime();
+      } else if (sortField === "baldes") {
+        // Contar baldes (solo OK)
+        aVal = movementsA.filter(m => m.status === "ok").length;
+        bVal = movementsB.filter(m => m.status === "ok").length;
       } else {
         // Para kg, precio, total: sumar todos los movimientos del gusto
         aVal = movementsA.reduce((sum, m) => sum + (m[sortField] || 0), 0);
@@ -163,6 +175,12 @@ export default function MovementsTable({ rows, onVoid }: Props) {
                 >
                   Total<SortIcon field="total" />
                 </TableHead>
+                <TableHead 
+                  className="sticky top-0 bg-card cursor-pointer hover:bg-accent"
+                  onClick={() => handleSort("baldes")}
+                >
+                  Baldes<SortIcon field="baldes" />
+                </TableHead>
                 <TableHead className="sticky top-0 bg-card">Código</TableHead>
                 <TableHead className="sticky top-0 bg-card">Estado</TableHead>
                 <TableHead className="sticky top-0 bg-card text-right">Acción</TableHead>
@@ -198,7 +216,8 @@ export default function MovementsTable({ rows, onVoid }: Props) {
                       <TableCell className="text-right">{flavorTotals.kg.toFixed(3)} kg</TableCell>
                       <TableCell></TableCell>
                       <TableCell className="text-right font-bold">${flavorTotals.total.toLocaleString()}</TableCell>
-                      <TableCell className={`font-bold text-sm ${getBaldeColor(flavorTotals.count)}`}>{flavorTotals.count} baldes</TableCell>
+                      <TableCell className={`font-bold text-base ${getBaldeColor(flavorTotals.count)}`}>{flavorTotals.count}</TableCell>
+                      <TableCell></TableCell>
                       <TableCell></TableCell>
                       <TableCell></TableCell>
                     </TableRow>
@@ -211,6 +230,7 @@ export default function MovementsTable({ rows, onVoid }: Props) {
                         <TableCell>{r.weightKg != null ? r.weightKg.toFixed(3) : "—"}</TableCell>
                         <TableCell>{r.pricePerKg != null ? `$${r.pricePerKg}` : "—"}</TableCell>
                         <TableCell>{r.total != null ? `$${r.total}` : "—"}</TableCell>
+                        <TableCell className="text-center text-muted-foreground">1</TableCell>
                         <TableCell className="font-mono text-xs break-all">{r.barcode}</TableCell>
                         <TableCell>{r.status}</TableCell>
                         <TableCell className="text-right">
@@ -235,7 +255,7 @@ export default function MovementsTable({ rows, onVoid }: Props) {
 
               {rows.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="text-center text-sm text-muted-foreground py-10">
+                  <TableCell colSpan={9} className="text-center text-sm text-muted-foreground py-10">
                     Sin registros todavía
                   </TableCell>
                 </TableRow>
@@ -250,20 +270,54 @@ export default function MovementsTable({ rows, onVoid }: Props) {
         <Card className="p-2 bg-accent">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
             <div>
-              <div className="text-[10px] text-muted-foreground">Total Baldes</div>
+              <div className="text-xs font-medium text-muted-foreground">Total Baldes</div>
               <div className={`text-2xl font-bold ${getBaldeColor(totals.totalBaldes)}`}>{totals.totalBaldes}</div>
             </div>
             <div>
-              <div className="text-[10px] text-muted-foreground">Peso Total</div>
+              <div className="text-xs font-medium text-muted-foreground">Peso Total</div>
               <div className="text-base font-bold">{totals.totalKg.toFixed(1)} kg</div>
             </div>
             <div>
-              <div className="text-[10px] text-muted-foreground">Total</div>
+              <div className="text-xs font-medium text-muted-foreground">Total</div>
               <div className="text-base font-bold text-green-600">
                 ${Math.round(totals.totalPrice).toLocaleString()}
               </div>
             </div>
           </div>
+        </Card>
+      )}
+
+      {/* Gustos sin movimientos */}
+      {missingFlavors.length > 0 && (
+        <Card className="p-3 bg-muted/50 border-dashed">
+          <button
+            className="w-full flex items-center justify-between text-left"
+            onClick={() => setShowMissingFlavors(!showMissingFlavors)}
+          >
+            <div className="flex items-center gap-2">
+              <span className="text-lg">{showMissingFlavors ? "▼" : "▶"}</span>
+              <span className="text-sm font-semibold text-muted-foreground">
+                Gustos sin entrada
+              </span>
+              <span className="inline-flex items-center justify-center px-2 py-0.5 text-sm font-bold rounded-full bg-orange-500 text-white">
+                {missingFlavors.length}
+              </span>
+            </div>
+          </button>
+          
+          {showMissingFlavors && (
+            <div className="mt-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
+              {missingFlavors.map(flavor => (
+                <div 
+                  key={flavor.id} 
+                  className="text-sm px-2 py-1.5 rounded bg-card border border-border text-foreground flex justify-between items-center gap-2"
+                >
+                  <span className="font-medium">{flavor.name}</span>
+                  <span className="font-mono text-xs font-semibold bg-muted px-1.5 py-0.5 rounded">{flavor.plu || '—'}</span>
+                </div>
+              ))}
+            </div>
+          )}
         </Card>
       )}
     </div>
