@@ -569,29 +569,53 @@ export async function deleteClientFlavorMovements(clientId: string, flavorName: 
 }
 
 export async function deleteAllClientMovements(clientId: string): Promise<number> {
-  // Primero obtener todos los barcodes de los movimientos del cliente
-  const { data: clientMovements } = await supabase
+  console.log('🗑️ Eliminando movimientos del cliente:', clientId);
+  
+  // Primero obtener todos los barcodes de los movimientos del cliente QUE SON VENTAS VÁLIDAS
+  const { data: clientMovements, error: selectError } = await supabase
     .from('client_movements')
-    .select('barcode')
-    .eq('client_id', clientId);
+    .select('barcode, id')
+    .eq('client_id', clientId)
+    .eq('status', 'ok')
+    .eq('flow', 'out');
+
+  if (selectError) {
+    console.error('❌ Error al obtener movimientos del cliente:', selectError);
+    throw selectError;
+  }
 
   const barcodes = (clientMovements || []).map(m => m.barcode);
+  console.log('📦 Barcodes a eliminar:', barcodes.length, barcodes);
 
-  // Eliminar movimientos del cliente
+  // Eliminar movimientos del cliente (solo los de salida válidos)
   const { data, error } = await supabase
     .from('client_movements')
     .delete()
     .eq('client_id', clientId)
+    .eq('status', 'ok')
+    .eq('flow', 'out')
     .select();
 
-  if (error) throw error;
+  if (error) {
+    console.error('❌ Error al eliminar client_movements:', error);
+    throw error;
+  }
+
+  console.log('✅ Eliminados de client_movements:', data?.length || 0);
 
   // Eliminar los movimientos correspondientes de la tabla movements usando los barcodes
   if (barcodes.length > 0) {
-    await supabase
+    const { error: movementsError, data: deletedMovements } = await supabase
       .from('movements')
       .delete()
-      .in('barcode', barcodes);
+      .in('barcode', barcodes)
+      .select();
+    
+    if (movementsError) {
+      console.error('❌ Error al eliminar movements:', movementsError);
+    } else {
+      console.log('✅ Eliminados de movements:', deletedMovements?.length || 0);
+    }
   }
 
   return data?.length || 0;
@@ -660,6 +684,8 @@ export async function getClientPdfData(clientId: string): Promise<ClientMovement
     .from('client_movements')
     .select('*')
     .eq('client_id', clientId)
+    .eq('status', 'ok')  // Solo movimientos válidos
+    .eq('flow', 'out')    // Solo salidas
     .order('created_at', { ascending: true })
     .limit(2000);
 
