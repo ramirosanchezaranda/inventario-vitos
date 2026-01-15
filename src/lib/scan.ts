@@ -35,6 +35,11 @@ export function parseScan(rawInput: string): ParsedScan {
   const raw = rawInput.trim();
   const barcode = raw.replace(/\D+/g, "");
 
+  // Validar que el barcode tenga contenido válido
+  if (!barcode || barcode.length < 4) {
+    return { raw, barcode: barcode || "INVALID", weightKg: null, plu: null };
+  }
+
   // Muchos tickets de balanza incluyen peso dentro del EAN-13.
   // Caso típico: 20-29 + PLU(5) + PESO(5) + dígito verificador (EAN-13).
   let weightKg: number | null = null;

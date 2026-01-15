@@ -12,9 +12,8 @@ import ThemeToggle from "./components/ThemeToggle";
 import { Alert, AlertDescription, AlertTitle } from "./components/ui/alert";
 
 import type { Flavor, Movement, Flow, StockItem, Client, ClientMovement } from "./lib/types";
-import { deleteFlavorMovements, exportPdfData, getStock, insertMovement, listFlavors, listMovements, seedFlavorsIfEmpty, setFlavorPricePerKg, voidMovement, insertClientMovement, voidClientMovement, listClients, listAllClientMovements, migrateOrphanOutflowsToClient, getStockForFlavor } from "./lib/db";
+import { deleteFlavorMovements, getStock, insertMovement, listFlavors, listMovements, seedFlavorsIfEmpty, setFlavorPricePerKg, voidMovement, insertClientMovement, voidClientMovement, listClients, listAllClientMovements, updateMovementPrice } from "./lib/db";
 import { parseScan } from "./lib/scan";
-import jsPDF from "jspdf";
 import { supabase } from "./lib/supabase";
 
 export default function App() {
@@ -46,12 +45,21 @@ export default function App() {
   const [showClientAlert, setShowClientAlert] = useState(false);
   const [clientRefreshTrigger, setClientRefreshTrigger] = useState(0);
 
-  const [showExportModal, setShowExportModal] = useState(false);
-  const [exportClientName, setExportClientName] = useState("");
+  // Ref para tener siempre el cliente actual en el keyboard handler
+  const selectedOutflowClientRef = useRef<Client | null>(null);
+
+  // Log cuando cambia el cliente seleccionado
+  useEffect(() => {
+    console.log('🟢 selectedOutflowClient cambió a:', selectedOutflowClient?.name, selectedOutflowClient?.id);
+    selectedOutflowClientRef.current = selectedOutflowClient; // Actualizar ref
+  }, [selectedOutflowClient]);
 
   const scanBufferRef = useRef<string>("");
   const lastKeyTsRef = useRef<number>(0);
   const scanLikelyRef = useRef<boolean>(false);
+  const isProcessingRef = useRef<boolean>(false);
+  const lastSuccessfulScanRef = useRef<number>(0); // Timestamp del último scan exitoso
+  const MIN_SCAN_INTERVAL_MS = 500; // Mínimo 500ms entre scans exitosos
 
   const isMobile = useMemo(() => window.innerWidth < 900, []);
 
@@ -160,8 +168,27 @@ export default function App() {
 
   useEffect(() => {
     refresh();
-    // Actualizar ticketFlow cuando cambia el flow principal (excepto stock)
-    if (flow !== "stock") setTicketFlow(flow);
+    // Forzar ticketFlow a coincidir con flow cuando cambia el tab
+    if (flow === "in" || flow === "out") {
+      setTicketFlow(flow);
+    }
+    // Limpiar cliente seleccionado si no estamos en salida
+    if (flow !== "out") {
+      setSelectedOutflowClient(null);
+      setShowClientAlert(false);
+    }
+    // Limpiar pendingScan al cambiar de tab para evitar inconsistencias
+    setPendingScan(null);
+    setSelectedFlavor(null);
+    setUiState("idle");
+    setMessage("Seleccioná un gusto para empezar.");
+    // Resetear timestamps de scan
+    lastSuccessfulScanRef.current = 0;
+    // Mostrar aviso si había un scan en proceso
+    if (isProcessingRef.current) {
+      toast("⚠️ Scan interrumpido", { description: "Cambiaste de pestaña mientras se procesaba un escaneo." });
+      isProcessingRef.current = false;
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flow]);
 
@@ -198,52 +225,6 @@ export default function App() {
     await setFlavorPricePerKg(selectedFlavor, v);
   }
 
-  // FUNCIÓN TEMPORAL PARA RESTAURAR STOCK
-  async function restoreNegativeStock() {
-    try {
-      const stock = await getStock();
-      const negativeFlavors = stock.filter(item => (item.countIn - item.countOut) < 0);
-      
-      if (negativeFlavors.length === 0) {
-        toast("No hay gustos en negativo");
-        return;
-      }
-
-      let totalAdded = 0;
-      for (const item of negativeFlavors) {
-        const deficit = Math.abs(item.countIn - item.countOut);
-        const flavor = flavors.find(f => f.name === item.flavorName);
-        const pricePerKg = flavor?.pricePerKg || 9500;
-        const plu = flavor?.plu || '000000';
-        
-        for (let i = 0; i < deficit; i++) {
-          const weightKg = 6.5;
-          const barcode = generateBarcode(plu, weightKg);
-          
-          await insertMovement({
-            flow: 'in',
-            flavorName: item.flavorName,
-            barcode: barcode || `RESTORE-${Date.now()}-${i}`,
-            raw: barcode || '',
-            weightKg: weightKg,
-            pricePerKg: pricePerKg,
-            total: Math.round(weightKg * pricePerKg),
-            status: 'ok'
-          });
-          totalAdded++;
-        }
-      }
-
-      await refresh();
-      toast(`Stock restaurado`, { 
-        description: `Se agregaron ${totalAdded} baldes para ${negativeFlavors.length} gustos` 
-      });
-    } catch (e) {
-      console.error(e);
-      toast("Error al restaurar stock");
-    }
-  }
-
   async function addManually() {
     if (!selectedFlavor) {
       toast("Error", { description: "Seleccioná un gusto primero." });
@@ -261,11 +242,36 @@ export default function App() {
     const barcode = ticketBarcode || `MANUAL-${Date.now()}`;
     const total = Math.round(ticketWeightKg * ticketPricePerKg);
 
-    let saved;
+    let saved: Movement | ClientMovement;
 
     // Si hay cliente seleccionado en salida, guardar en client_movements
     if (flow === "out" && selectedOutflowClient) {
-      saved = await insertClientMovement(selectedOutflowClient.id, {
+      // Verificar si el balde existe en ENTRADA
+      const { data: existingInflow, error: checkError } = await supabase
+        .from('movements')
+        .select('id')
+        .eq('flow', 'in')
+        .eq('barcode', barcode)
+        .eq('flavor_name', selectedFlavor)
+        .eq('status', 'ok')
+        .maybeSingle();
+
+      if (checkError) {
+        console.error('Error al verificar balde en entrada:', checkError);
+        toast("Error", { description: "No se pudo verificar el balde en entrada" });
+        return;
+      }
+
+      // Si NO existe en entrada, RECHAZAR
+      if (!existingInflow) {
+        toast("❌ Balde no existe en stock", {
+          description: `${selectedFlavor} debe registrarse primero en ENTRADA`
+        });
+        return;
+      }
+
+      // Guardar en salida del cliente
+      const clientSaved = await insertClientMovement(selectedOutflowClient.id, {
         flow: ticketFlow,
         flavorName: selectedFlavor,
         barcode,
@@ -275,9 +281,10 @@ export default function App() {
         total,
         status: "ok"
       });
-      // Actualizar inmediatamente el estado de allClientMovements
-      setAllClientMovements([saved, ...allClientMovements]);
+      // Usar función para evitar problemas de closure
+      setAllClientMovements(prev => [clientSaved, ...prev]);
       setClientRefreshTrigger(prev => prev + 1);
+      saved = clientSaved;
     } else {
       saved = await insertMovement({
         flow: ticketFlow,
@@ -334,17 +341,55 @@ export default function App() {
       toast("Falta gusto", { description: "Seleccioná un gusto para confirmar." });
       return;
     }
+    // Verificar cliente en salida
+    if (flow === "out" && !selectedOutflowClient) {
+      toast("Falta cliente", { description: "Seleccioná un cliente antes de confirmar." });
+      setShowClientAlert(true);
+      return;
+    }
+    // Validar que haya precio
+    if (ticketPricePerKg == null || ticketPricePerKg <= 0) {
+      toast("Falta precio", { description: "Ingresá un precio válido antes de confirmar." });
+      return;
+    }
 
     const total =
       pendingScan.weightKg != null && ticketPricePerKg != null
         ? Math.round(pendingScan.weightKg * ticketPricePerKg)
         : null;
 
-    let saved;
+    let saved: Movement | ClientMovement;
 
     // Si hay cliente seleccionado en salida, guardar en client_movements
     if (flow === "out" && selectedOutflowClient) {
-      saved = await insertClientMovement(selectedOutflowClient.id, {
+      // Verificar si el balde existe en ENTRADA antes de guardar en SALIDA
+      const { data: existingInflow, error: checkError } = await supabase
+        .from('movements')
+        .select('id')
+        .eq('flow', 'in')
+        .eq('barcode', pendingScan.barcode)
+        .eq('flavor_name', selectedFlavor)
+        .eq('status', 'ok')
+        .maybeSingle();
+
+      if (checkError) {
+        console.error('Error al verificar balde en entrada:', checkError);
+        toast("Error", { description: "No se pudo verificar el balde en entrada" });
+        return;
+      }
+
+      // Si NO existe en entrada, RECHAZAR
+      if (!existingInflow) {
+        toast("❌ Balde no existe en stock", {
+          description: `${selectedFlavor} debe registrarse primero en ENTRADA`
+        });
+        setPendingScan(null);
+        setUiState("armed");
+        setMessage("Balde rechazado. Esperando siguiente escaneo...");
+        return;
+      }
+
+      const clientSaved = await insertClientMovement(selectedOutflowClient.id, {
         flow: ticketFlow,
         flavorName: selectedFlavor,
         barcode: pendingScan.barcode,
@@ -354,9 +399,10 @@ export default function App() {
         total,
         status: "ok"
       });
-      // Actualizar inmediatamente el estado de allClientMovements
-      setAllClientMovements([saved, ...allClientMovements]);
+      // Usar función para evitar problemas de closure
+      setAllClientMovements(prev => [clientSaved, ...prev]);
       setClientRefreshTrigger(prev => prev + 1);
+      saved = clientSaved;
     } else {
       saved = await insertMovement({
         flow: ticketFlow,
@@ -406,6 +452,15 @@ export default function App() {
     const onKeyDown = async (e: KeyboardEvent) => {
       detectAndBlurForScanner(e);
 
+      // Evitar doble procesamiento (flag de procesamiento + intervalo mínimo)
+      if (isProcessingRef.current) return;
+      
+      const now = Date.now();
+      if (now - lastSuccessfulScanRef.current < MIN_SCAN_INTERVAL_MS) {
+        console.log('⚠️ Scan ignorado: demasiado rápido (< 500ms desde el último)');
+        return;
+      }
+
       const el = document.activeElement;
       const tag = (el?.tagName || "").toLowerCase();
       const isTypingInInput = tag === "input" || tag === "textarea";
@@ -422,127 +477,279 @@ export default function App() {
         scanBufferRef.current = "";
         if (!raw) return;
 
-        // Detectar si es un PLU directo (5 dígitos o menos, sin otros caracteres)
-        const digitsOnly = raw.replace(/\D+/g, "");
-        if (digitsOnly.length > 0 && digitsOnly.length <= 5 && raw.length <= 8) {
-          // Es un PLU directo, auto-seleccionar gusto
-          const targetPluNum = Number(digitsOnly);
-          const match = flavors.find(f => f.plu != null && Number(f.plu) === targetPluNum);
-          if (match) {
-            setSelectedFlavor(match.name);
-            setTicketPricePerKg(match.pricePerKg ?? null);
-            setUiState("armed");
-            setMessage(`Gusto seleccionado: ${match.name}. Escaneá el ticket.`);
-            toast("PLU leído", { description: `${match.name} seleccionado` });
-          } else {
-            toast("PLU no encontrado", { description: `No hay gusto con PLU ${digitsOnly}` });
+        // Marcar como procesando para evitar doble escaneo
+        isProcessingRef.current = true;
+
+        try {
+          // Detectar si es un PLU directo (5 dígitos o menos, sin otros caracteres)
+          const digitsOnly = raw.replace(/\D+/g, "");
+          if (digitsOnly.length > 0 && digitsOnly.length <= 5 && raw.length <= 8) {
+            // Es un PLU directo, auto-seleccionar gusto
+            const targetPluNum = Number(digitsOnly);
+            const match = flavors.find(f => f.plu != null && Number(f.plu) === targetPluNum);
+            if (match) {
+              setSelectedFlavor(match.name);
+              setTicketPricePerKg(match.pricePerKg ?? null);
+              setUiState("armed");
+              setMessage(`Gusto seleccionado: ${match.name}. Escaneá el ticket.`);
+              toast("PLU leído", { description: `${match.name} seleccionado` });
+            } else {
+              toast("PLU no encontrado", { description: `No hay gusto con PLU ${digitsOnly}` });
+            }
+            return; // return dentro de try, el finally se ejecutará igual
           }
-          return;
-        }
 
-        // Es un barcode completo, parsear normalmente
-        const parsed = parseScan(raw);
-        console.log("Parsed scan:", parsed);
+          // Es un barcode completo, parsear normalmente
+          const parsed = parseScan(raw);
+          console.log("Parsed scan:", parsed);
 
-        let autoFlavorName: string | null = null;
-        if (parsed.plu) {
-          console.log("PLU detectado:", parsed.plu);
-          // Comparar PLU como strings para preservar ceros a la izquierda
-          const match = flavors.find(f => f.plu != null && f.plu === parsed.plu);
-          console.log("Match encontrado:", match);
-          if (match) {
-            autoFlavorName = match.name;
-            setSelectedFlavor(match.name);
-            setTicketPricePerKg(match.pricePerKg ?? null);
-          } else {
-            console.log("No se encontró gusto con PLU:", parsed.plu);
-          }
-        } else {
-          console.log("No se detectó PLU en el código de barras");
-        }
-
-        const effectiveFlavor = autoFlavorName ?? selectedFlavor;
-        if (!effectiveFlavor) {
-          setUiState("error");
-          setMessage("Ticket leído. Seleccioná un gusto.");
-          toast("Falta gusto", { description: "Elegí un gusto para el ticket." });
-          // Mostrar preview sin guardar
-          setTicketBarcode(parsed.barcode);
-          setTicketWeightKg(parsed.weightKg);
-          const totalPreview = parsed.weightKg != null && ticketPricePerKg != null
-            ? Math.round(parsed.weightKg * ticketPricePerKg)
-            : null;
-          setTicketTotal(totalPreview);
-          setPendingScan({ raw: parsed.raw, barcode: parsed.barcode, weightKg: parsed.weightKg });
-        } else if (flow === "out" && !selectedOutflowClient) {
-          // Verificar que hay cliente seleccionado en salida
-          setUiState("error");
-          setMessage("Seleccioná un cliente antes de escanear en Salida.");
-          toast("Falta cliente", { description: "Debés seleccionar un cliente antes de escanear en Salida." });
-          setShowClientAlert(true);
-          // Limpiar el buffer
-          scanBufferRef.current = "";
-          return;
-        } else {
-          // Auto-confirmar ticket con sabor detectado
-          const currentPricePerKg = flavors.find(f => f.name === effectiveFlavor)?.pricePerKg ?? ticketPricePerKg;
-          const total = parsed.weightKg != null && currentPricePerKg != null
-            ? Math.round(parsed.weightKg * currentPricePerKg)
-            : null;
-
-          // Validar stock solo para salidas
-          if (ticketFlow === "out") {
-            const stockInfo = await getStockForFlavor(effectiveFlavor);
-            if (stockInfo.available <= 0) {
+          let autoFlavorName: string | null = null;
+          if (parsed.plu) {
+            console.log("PLU detectado:", parsed.plu);
+            // Comparar PLU como strings para preservar ceros a la izquierda
+            const match = flavors.find(f => f.plu != null && f.plu === parsed.plu);
+            console.log("Match encontrado:", match);
+            if (match) {
+              autoFlavorName = match.name;
+              setSelectedFlavor(match.name);
+              setTicketPricePerKg(match.pricePerKg ?? null);
+            } else {
+              // PLU detectado pero NO existe en la BD → ERROR y no guardar
+              console.log("No se encontró gusto con PLU:", parsed.plu);
               setUiState("error");
-              setMessage(`Stock insuficiente para ${effectiveFlavor}. Disponible: ${stockInfo.available} baldes`);
-              toast("Stock insuficiente", { 
-                description: `${effectiveFlavor}: ${stockInfo.entrada} entradas - ${stockInfo.salida} salidas = ${stockInfo.available} disponibles` 
+              setMessage(`❌ Gusto no encontrado (PLU: ${parsed.plu}). Escaneá otro ticket.`);
+              toast("Gusto no encontrado", { 
+                description: `No existe ningún gusto con PLU ${parsed.plu}. Escaneá otro ticket.` 
               });
-              scanBufferRef.current = "";
+              // Limpiar cualquier dato previo
+              setTicketBarcode(null);
+              setTicketWeightKg(null);
+              setTicketTotal(null);
+              setPendingScan(null);
               return;
             }
-          }
-
-          let saved;
-
-          // Si hay cliente seleccionado en salida, guardar en client_movements
-          if (flow === "out" && selectedOutflowClient) {
-            saved = await insertClientMovement(selectedOutflowClient.id, {
-              flow: ticketFlow,
-              flavorName: effectiveFlavor,
-              barcode: parsed.barcode,
-              raw: parsed.raw,
-              weightKg: parsed.weightKg,
-              pricePerKg: currentPricePerKg,
-              total,
-              status: "ok"
-            });
-            // Actualizar inmediatamente el estado de allClientMovements
-            setAllClientMovements([saved, ...allClientMovements]);
-            setClientRefreshTrigger(prev => prev + 1);
           } else {
-            saved = await insertMovement({
-              flow: ticketFlow,
-              flavorName: effectiveFlavor,
-              barcode: parsed.barcode,
-              raw: parsed.raw,
-              weightKg: parsed.weightKg,
-              pricePerKg: currentPricePerKg,
-              total,
-              status: "ok"
+            // No se detectó PLU en el código → ERROR
+            console.log("No se detectó PLU en el código de barras");
+            setUiState("error");
+            setMessage("❌ Código de barras sin PLU válido. Escaneá otro ticket.");
+            toast("Código inválido", { 
+              description: "El código escaneado no contiene un PLU válido." 
             });
+            setTicketBarcode(null);
+            setTicketWeightKg(null);
+            setTicketTotal(null);
+            setPendingScan(null);
+            return;
           }
 
-          setTicketBarcode(saved.barcode);
-          setTicketWeightKg(saved.weightKg);
-          setTicketTotal(saved.total);
-          setPendingScan(null);
-          setUiState("saved");
-          setMessage("Guardado automáticamente. Escaneá el próximo ticket.");
-          toast("OK", { description: `${saved.flavorName} - ${saved.weightKg?.toFixed(3)} kg` });
+          const effectiveFlavor = autoFlavorName;
+          if (!effectiveFlavor) {
+            // Este caso ya no debería ocurrir, pero por seguridad
+            setUiState("error");
+            setMessage("❌ Error al detectar gusto. Escaneá otro ticket.");
+            toast("Error", { description: "No se pudo detectar el gusto." });
+            return;
+          }
           
-          await refresh();
+          if (flow === "out" && !selectedOutflowClientRef.current) {
+            // Verificar que hay cliente seleccionado en salida usando la ref
+            console.log('❌ No hay cliente en ref:', selectedOutflowClientRef.current);
+            setUiState("error");
+            setMessage("Seleccioná un cliente antes de escanear en Salida.");
+            toast("Falta cliente", { description: "Debés seleccionar un cliente antes de escanear en Salida." });
+            setShowClientAlert(true);
+            // Limpiar el buffer
+            scanBufferRef.current = "";
+            return;
+          } else {
+            // Auto-confirmar ticket con sabor detectado
+            const currentPricePerKg = flavors.find(f => f.name === effectiveFlavor)?.pricePerKg ?? ticketPricePerKg;
+            const total = parsed.weightKg != null && currentPricePerKg != null
+              ? Math.round(parsed.weightKg * currentPricePerKg)
+              : null;
+
+            let saved: Movement | ClientMovement;
+
+            // Si hay cliente seleccionado en salida, guardar en client_movements
+            if (flow === "out" && selectedOutflowClientRef.current) {
+              // Verificar si el balde existe en ENTRADA con barcode exacto
+              console.log('=== VERIFICACIÓN DE BALDE EN ENTRADA ===');
+              console.log('Buscando barcode:', parsed.barcode);
+              console.log('Flavor esperado:', effectiveFlavor);
+              console.log('Peso esperado:', parsed.weightKg);
+              console.log('Precio esperado:', currentPricePerKg);
+
+              const { data: inflowData, error: checkError } = await supabase
+                .from('movements')
+                .select('id, barcode, flavor_name, weight_kg, price_per_kg')
+                .eq('flow', 'in')
+                .eq('barcode', parsed.barcode)
+                .eq('status', 'ok');
+
+              if (checkError) {
+                console.error('Error de Supabase:', JSON.stringify(checkError, null, 2));
+                console.error('Error message:', checkError.message);
+                console.error('Error code:', checkError.code);
+                toast("Error", { description: `Error DB: ${checkError.message}` });
+                return;
+              }
+
+              console.log('Registros encontrados:', inflowData);
+
+              // Si NO existe barcode en entrada, RECHAZAR
+              if (!inflowData || inflowData.length === 0) {
+                console.log('❌ Barcode no encontrado en entrada');
+                toast("❌ Balde no existe en stock", {
+                  description: `Barcode ${parsed.barcode} debe registrarse primero en ENTRADA`
+                });
+                setMessage("Balde rechazado. Escaneá el próximo ticket.");
+                setUiState("armed");
+                return;
+              }
+
+              const existingInflow = inflowData[0];
+              
+              if (!existingInflow) {
+                console.log('❌ No hay datos del registro de entrada');
+                toast("❌ Error al leer entrada", {
+                  description: "No se pudieron obtener los datos del balde en entrada"
+                });
+                setMessage("Error al verificar. Escaneá otro ticket.");
+                setUiState("armed");
+                return;
+              }
+              
+              console.log('Entrada encontrada:', existingInflow);
+
+              // Verificar que los datos coincidan exactamente
+              const flavorMatch = existingInflow.flavor_name === effectiveFlavor;
+              const weightMatch = Math.abs((existingInflow.weight_kg || 0) - (parsed.weightKg || 0)) < 0.001;
+              const priceMatch = Math.abs((existingInflow.price_per_kg || 0) - (currentPricePerKg || 0)) < 0.01;
+
+              console.log('Verificación de coincidencia:', {
+                barcode: parsed.barcode,
+                flavorMatch,
+                weightMatch,
+                priceMatch,
+                entrada: {
+                  flavor: existingInflow.flavor_name,
+                  weight: existingInflow.weight_kg,
+                  price: existingInflow.price_per_kg
+                },
+                salida: {
+                  flavor: effectiveFlavor,
+                  weight: parsed.weightKg,
+                  price: currentPricePerKg
+                }
+              });
+
+              if (!flavorMatch) {
+                toast("❌ Gusto no coincide", {
+                  description: `Entrada: ${existingInflow.flavor_name}, Escaneado: ${effectiveFlavor}`
+                });
+                setMessage("Gusto no coincide con entrada. Escaneá otro ticket.");
+                setUiState("armed");
+                return;
+              }
+
+              if (!weightMatch) {
+                toast("❌ Peso no coincide", {
+                  description: `Entrada: ${existingInflow.weight_kg?.toFixed(3)} kg, Escaneado: ${parsed.weightKg?.toFixed(3)} kg`
+                });
+                setMessage("Peso no coincide con entrada. Escaneá otro ticket.");
+                setUiState("armed");
+                return;
+              }
+
+              // Contar cuántos baldes hay en entrada con este barcode
+              const entryCount = inflowData.length;
+              
+              // Contar cuántos ya se dieron de salida con este barcode
+              console.log('Contando salidas con barcode:', parsed.barcode);
+              const { data: outflowData, error: usedError } = await supabase
+                .from('client_movements')
+                .select('id, barcode, created_at')
+                .eq('barcode', parsed.barcode)
+                .eq('flow', 'out');
+
+              if (usedError) {
+                console.error('Error verificando uso previo:', usedError);
+              }
+
+              const outflowCount = outflowData?.length || 0;
+              const availableStock = entryCount - outflowCount;
+
+              console.log('Stock disponible:', {
+                entradas: entryCount,
+                salidas: outflowCount,
+                disponibles: availableStock
+              });
+
+              if (availableStock <= 0) {
+                console.log('❌ No hay stock disponible');
+                toast("❌ Sin stock disponible", {
+                  description: `Hay ${entryCount} en entrada y ${outflowCount} ya dados de salida`
+                });
+                setMessage("Sin stock. Escaneá otro balde.");
+                setUiState("armed");
+                return;
+              }
+
+              console.log(`✅ Balde disponible para salida (${availableStock} disponibles)`);
+
+              // Guardar en salida del cliente
+              const clientSaved = await insertClientMovement(selectedOutflowClientRef.current.id, {
+                flow: ticketFlow,
+                flavorName: effectiveFlavor,
+                barcode: parsed.barcode,
+                raw: parsed.raw,
+                weightKg: parsed.weightKg,
+                pricePerKg: currentPricePerKg,
+                total,
+                status: "ok"
+              });
+              // Usar función para evitar problemas de closure
+              setAllClientMovements(prev => [clientSaved, ...prev]);
+              setClientRefreshTrigger(prev => prev + 1);
+              saved = clientSaved;
+            } else if (flow === "in") {
+              // ENTRADA: Guardar directamente en movements
+              saved = await insertMovement({
+                flow: "in",
+                flavorName: effectiveFlavor,
+                barcode: parsed.barcode,
+                raw: parsed.raw,
+                weightKg: parsed.weightKg,
+                pricePerKg: currentPricePerKg,
+                total,
+                status: "ok"
+              });
+            } else {
+              // STOCK o MONTHLY: No debería escanear aquí
+              toast("⚠️ No se puede escanear en esta vista", {
+                description: "Cambiá a ENTRADA o SALIDA para escanear."
+              });
+              setMessage("❌ Cambiá a ENTRADA o SALIDA");
+              setUiState("error");
+              return;
+            }
+
+            setTicketBarcode(saved.barcode);
+            setTicketWeightKg(saved.weightKg);
+            setTicketTotal(saved.total);
+            setPendingScan(null);
+            setUiState("saved");
+            setMessage("Guardado automáticamente. Escaneá el próximo ticket.");
+            toast("OK", { description: `${saved.flavorName} - ${saved.weightKg?.toFixed(3)} kg` });
+            
+            // Marcar timestamp del scan exitoso para prevenir doble scan
+            lastSuccessfulScanRef.current = Date.now();
+            
+            await refresh();
+          }
+        } finally {
+          isProcessingRef.current = false;
         }
         return;
       }
@@ -573,151 +780,9 @@ export default function App() {
     toast("Stock reseteado", { description: `${flavorName} vuelto a 0 (${count} movimientos eliminados).` });
   }
 
-  async function onExport() {
-    setShowExportModal(true);
-  }
-
-  async function confirmExport() {
-    if (!exportClientName.trim()) {
-      toast("Error", { description: "Ingresá el nombre del cliente/proveedor" });
-      return;
-    }
-
-    const allRows = await exportPdfData();
-    // Filtrar solo el flujo actual (no mezclar entradas y salidas)
-    const rows = allRows.filter(r => r.flow === flow);
-    
-    const doc = new jsPDF();
-    
-    const flowName = flow === "in" ? "Entradas" : "Salidas";
-    doc.setFontSize(16);
-    doc.text(`Helado Scan - ${flowName}`, 14, 15);
-    
-    doc.setFontSize(10);
-    doc.text(`Fecha: ${new Date().toLocaleDateString("es-AR")}`, 14, 22);
-    doc.text(`${flow === "in" ? "Proveedor" : "Cliente"}: ${exportClientName}`, 14, 28);
-    
-    let y = 36;
-    const lineHeight = 6;
-    const pageHeight = doc.internal.pageSize.height;
-    
-    // Header
-    doc.setFontSize(9);
-    doc.text("Fecha/Hora", 14, y);
-    doc.text("Gusto", 50, y);
-    doc.text("Kg", 115, y);
-    doc.text("$/kg", 130, y);
-    doc.text("Total", 150, y);
-    doc.text("Estado", 170, y);
-    
-    y += lineHeight;
-    doc.setFontSize(8);
-    
-    let totalKg = 0;
-    let totalPrice = 0;
-    
-    for (const r of rows) {
-      if (y > pageHeight - 30) {
-        doc.addPage();
-        y = 15;
-      }
-      
-      const date = new Date(r.createdAt);
-      const dateStr = date.toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit" });
-      const timeStr = date.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" });
-      
-      doc.text(`${dateStr} ${timeStr}`, 14, y);
-      doc.text(r.flavorName.substring(0, 25), 50, y);
-      doc.text(r.weightKg != null ? r.weightKg.toFixed(3) : "—", 115, y);
-      doc.text(r.pricePerKg != null ? `$${r.pricePerKg}` : "—", 130, y);
-      doc.text(r.total != null ? `$${r.total}` : "—", 150, y);
-      doc.text(r.status, 170, y);
-      
-      if (r.weightKg != null) totalKg += r.weightKg;
-      if (r.total != null) totalPrice += r.total;
-      
-      y += lineHeight;
-    }
-    
-    // Agregar totales
-    y += 4;
-    doc.setFontSize(10);
-    doc.setFont(undefined, "bold");
-    doc.text("TOTALES:", 14, y);
-    doc.text(`${totalKg.toFixed(3)} kg`, 115, y);
-    
-    // Mostrar baldes solo para salidas (1 ticket = 1 balde)
-    if (flow === "out") {
-      const totalBaldes = rows.length;  // Contar tickets escaneados
-      doc.text(`(${totalBaldes} baldes)`, 115, y + 5);
-    }
-    
-    doc.text(`$${totalPrice}`, 150, y);
-    
-    const filename = `${flowName.toLowerCase()}_${exportClientName.replace(/\s+/g, '_')}_${new Date().toISOString().slice(0, 10)}.pdf`;
-    doc.save(filename);
-    setShowExportModal(false);
-    setExportClientName("");
-    toast("PDF exportado", { description: `${flowName} de ${exportClientName}` });
-  }
-
-  async function showOrphanOutflows() {
-    try {
-      // Obtener todas las salidas de la tabla movements (sin cliente)
-      const { data, error } = await supabase
-        .from('movements')
-        .select('*')
-        .eq('flow', 'out')
-        .order('created_at', { ascending: false });
-
-      if (error) throw error;
-
-      if (!data || data.length === 0) {
-        toast.info("No hay baldes de salida sin cliente", {
-          description: "Todas las salidas están vinculadas a clientes."
-        });
-        return;
-      }
-
-      // Formatear datos
-      const info = data.map((m, i) => {
-        const date = new Date(m.created_at);
-        return `${i + 1}. ${date.toLocaleDateString('es-AR')} ${date.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })} - ${m.flavor_name} - ${m.weight_kg?.toFixed(3) || '?'} kg - $${m.total || 0}`;
-      }).join('\n');
-
-      const totalKg = data.reduce((sum, m) => sum + (parseFloat(m.weight_kg) || 0), 0);
-      const totalMonto = data.reduce((sum, m) => sum + (m.total || 0), 0);
-
-      const message = `=== ${data.length} BALDES SIN CLIENTE ===\n\n${info}\n\n------------------\nTOTAL: ${totalKg.toFixed(3)} kg - $${totalMonto.toLocaleString()}`;
-
-      console.log(message);
-      alert(message);
-      
-      toast.info(`${data.length} baldes sin cliente encontrados`, {
-        description: `Total: ${totalKg.toFixed(1)} kg - $${totalMonto.toLocaleString()}`
-      });
-    } catch (err) {
-      console.error('Error al obtener baldes sin cliente:', err);
-      toast.error("Error", { description: "No se pudieron cargar los datos" });
-    }
-  }
-
-  async function migrateOrphanBaldes() {
-    if (!confirm("¿Migrar todos los baldes sin cliente a 'heladeria lobos'?")) return;
-
-    try {
-      const count = await migrateOrphanOutflowsToClient("heladeria lobos");
-      toast("Migración completada", {
-        description: `${count} baldes migrados a heladeria lobos`
-      });
-      // Recargar datos
-      await refresh();
-    } catch (e: any) {
-      toast("Error al migrar baldes", {
-        description: e.message
-      });
-      console.error(e);
-    }
+  async function onUpdatePrice(id: string, newPricePerKg: number) {
+    await updateMovementPrice(id, newPricePerKg);
+    await refresh();
   }
 
   return (
@@ -728,13 +793,6 @@ export default function App() {
           <div className="text-sm font-medium text-muted-foreground">Elegí gusto → escaneá → se guarda</div>
         </div>
         <div className="flex gap-2 items-center">
-          <Button 
-            variant="danger" 
-            size="sm"
-            onClick={restoreNegativeStock}
-          >
-            🔧 Restaurar Stock
-          </Button>
           <ThemeToggle />
         </div>
       </div>
@@ -856,9 +914,24 @@ export default function App() {
               ) : flow === "monthly" ? (
                 <MonthlyControl movements={allMovements} clients={clients} clientMovements={allClientMovements} />
               ) : flow === "out" ? (
-                <OutflowWithClients rows={rows} onVoid={onVoid} selectedClient={selectedOutflowClient} onClientSelect={setSelectedOutflowClient} allClientMovements={allClientMovements} refreshTrigger={clientRefreshTrigger} />
+                <OutflowWithClients 
+                  key={selectedOutflowClient?.id || 'no-client'} 
+                  rows={rows} 
+                  onVoid={onVoid} 
+                  selectedClient={selectedOutflowClient} 
+                  onClientSelect={(client) => {
+                    console.log('🟡 App.tsx recibió onClientSelect:', client?.name, client?.id);
+                    setSelectedOutflowClient(client);
+                  }} 
+                  allClientMovements={allClientMovements} 
+                  refreshTrigger={clientRefreshTrigger} 
+                />
               ) : (
+<<<<<<< HEAD
                 <MovementsTable rows={rows} onVoid={onVoid} allFlavors={flavors} />
+=======
+                <MovementsTable rows={rows} onVoid={onVoid} onUpdatePrice={onUpdatePrice} />
+>>>>>>> 1735b15e5f94878c31787b79afa43f9df5a2bf26
               )}
             </div>
           </div>
@@ -871,39 +944,10 @@ export default function App() {
         </div>
 
 
-      {/* Modal de exportación */}
-      {showExportModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onClick={() => setShowExportModal(false)}>
-          <div className="bg-card border border-border rounded-lg p-6 max-w-md w-full mx-4" onClick={(e) => e.stopPropagation()}>
-            <h2 className="text-lg font-semibold mb-4">Exportar PDF</h2>
-            <p className="text-sm text-muted-foreground mb-4">
-              Ingresá el nombre del cliente (para salidas) o proveedor (para entradas)
-            </p>
-            <input
-              type="text"
-              className="w-full px-3 py-2 border border-border rounded-md mb-4 bg-background"
-              placeholder="Ej: Juan Pérez"
-              value={exportClientName}
-              onChange={(e) => setExportClientName(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && confirmExport()}
-              autoFocus
-            />
-            <div className="flex gap-3 justify-end">
-              <Button variant="secondary" onClick={() => setShowExportModal(false)}>
-                Cancelar
-              </Button>
-              <Button variant="success" onClick={confirmExport}>
-                Exportar
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Footer con versión */}
       <footer className="fixed bottom-0 left-0 right-0 bg-card border-t border-border py-2 px-4">
         <div className="text-center text-xs text-muted-foreground">
-          Helado Scan v1.0.3
+          Helado Scan v1.0.8
         </div>
       </footer>
     </div>

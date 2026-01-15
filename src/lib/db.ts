@@ -20,6 +20,7 @@ function dbMovementToMovement(db: any): Movement {
     createdAt: db.created_at,
     flow: db.flow as Flow,
     flavorName: db.flavor_name,
+    plu: null, // Se asignará posteriormente
     barcode: db.barcode,
     raw: db.raw,
     weightKg: db.weight_kg ? parseFloat(db.weight_kg) : null,
@@ -45,6 +46,7 @@ function dbClientMovementToClientMovement(db: any): ClientMovement {
     createdAt: db.created_at,
     flow: db.flow as Flow,
     flavorName: db.flavor_name,
+    plu: null, // Se asignará posteriormente
     barcode: db.barcode,
     raw: db.raw,
     weightKg: db.weight_kg ? parseFloat(db.weight_kg) : null,
@@ -192,10 +194,24 @@ export async function listMovements(flow: Flow, limit: number): Promise<Movement
     .limit(limit);
 
   if (error) throw error;
-  return (data || []).map(dbMovementToMovement);
+  
+  // Cargar flavors para obtener PLU
+  const { data: allFlavors } = await supabase
+    .from('flavors')
+    .select('name, plu');
+  
+  const flavorMap = new Map<string, string | null>();
+  (allFlavors || []).forEach(f => flavorMap.set(f.name, f.plu));
+  
+  // Mapear movimientos y agregar PLU
+  return (data || []).map(m => {
+    const movement = dbMovementToMovement(m);
+    movement.plu = flavorMap.get(movement.flavorName) || null;
+    return movement;
+  });
 }
 
-export async function insertMovement(input: Omit<Movement, "id" | "createdAt">): Promise<Movement> {
+export async function insertMovement(input: Omit<Movement, "id" | "createdAt" | "plu">): Promise<Movement> {
   const { data, error } = await supabase
     .from('movements')
     .insert({
@@ -222,6 +238,60 @@ export async function voidMovement(id: string) {
     .eq('id', id);
 
   if (error) throw error;
+}
+
+export async function updateMovementPrice(id: string, newPricePerKg: number): Promise<Movement | null> {
+  // Primero obtener el movimiento actual para recalcular el total
+  const { data: current, error: fetchError } = await supabase
+    .from('movements')
+    .select('*')
+    .eq('id', id)
+    .single();
+
+  if (fetchError || !current) return null;
+
+  const weightKg = current.weight_kg ? parseFloat(current.weight_kg) : 0;
+  const newTotal = Math.round(weightKg * newPricePerKg);
+
+  const { data, error } = await supabase
+    .from('movements')
+    .update({ 
+      price_per_kg: newPricePerKg,
+      total: newTotal
+    })
+    .eq('id', id)
+    .select()
+    .single();
+
+  if (error) throw error;
+  return data ? dbMovementToMovement(data) : null;
+}
+
+export async function updateClientMovementPrice(id: string, newPricePerKg: number): Promise<ClientMovement | null> {
+  // Primero obtener el movimiento actual para recalcular el total
+  const { data: current, error: fetchError } = await supabase
+    .from('client_movements')
+    .select('*')
+    .eq('id', id)
+    .single();
+
+  if (fetchError || !current) return null;
+
+  const weightKg = current.weight_kg ? parseFloat(current.weight_kg) : 0;
+  const newTotal = Math.round(weightKg * newPricePerKg);
+
+  const { data, error } = await supabase
+    .from('client_movements')
+    .update({ 
+      price_per_kg: newPricePerKg,
+      total: newTotal
+    })
+    .eq('id', id)
+    .select()
+    .single();
+
+  if (error) throw error;
+  return data ? dbClientMovementToClientMovement(data) : null;
 }
 
 export async function deleteFlavorMovements(flavorName: string): Promise<number> {
@@ -270,6 +340,12 @@ export async function getStock(): Promise<StockItem[]> {
     .order('created_at', { ascending: false })
     .limit(10000);
 
+  // Obtener TODOS los flavors de la base de datos
+  const { data: allFlavors } = await supabase
+    .from('flavors')
+    .select('name, plu')
+    .order('name', { ascending: true });
+
   const stockMap = new Map<string, { 
     totalIn: number; 
     totalOut: number;
@@ -278,18 +354,31 @@ export async function getStock(): Promise<StockItem[]> {
     lastUpdated: string; 
     pricesIn: number[];
     pricesOut: number[];
+    plu: string | null;
   }>();
 
+<<<<<<< HEAD
   // Inicializar TODOS los gustos activos con valores en 0
+=======
+  // Inicializar TODOS los flavors con valores en 0
+  const defaultDate = new Date().toISOString();
+>>>>>>> 1735b15e5f94878c31787b79afa43f9df5a2bf26
   for (const flavor of (allFlavors || [])) {
     stockMap.set(flavor.name, {
       totalIn: 0,
       totalOut: 0,
       countIn: 0,
       countOut: 0,
+<<<<<<< HEAD
       lastUpdated: new Date().toISOString(),
       pricesIn: [],
       pricesOut: []
+=======
+      lastUpdated: defaultDate,
+      pricesIn: [],
+      pricesOut: [],
+      plu: flavor.plu
+>>>>>>> 1735b15e5f94878c31787b79afa43f9df5a2bf26
     });
   }
 
@@ -304,7 +393,8 @@ export async function getStock(): Promise<StockItem[]> {
       countOut: 0,
       lastUpdated: move.createdAt, 
       pricesIn: [],
-      pricesOut: []
+      pricesOut: [],
+      plu: null
     };
     current.totalIn += move.weightKg;
     current.countIn += 1;  // +1 balde por cada escaneo
@@ -324,7 +414,8 @@ export async function getStock(): Promise<StockItem[]> {
       countOut: 0,
       lastUpdated: move.createdAt, 
       pricesIn: [],
-      pricesOut: []
+      pricesOut: [],
+      plu: null
     };
     current.totalOut += move.weightKg;
     current.countOut += 1;  // +1 balde por cada escaneo
@@ -344,7 +435,8 @@ export async function getStock(): Promise<StockItem[]> {
       countOut: 0,
       lastUpdated: move.createdAt, 
       pricesIn: [],
-      pricesOut: []
+      pricesOut: [],
+      plu: null
     };
     current.totalOut += move.weightKg;
     current.countOut += 1;  // +1 balde por cada escaneo de cliente
@@ -363,10 +455,14 @@ export async function getStock(): Promise<StockItem[]> {
       ? Math.round(data.pricesOut.reduce((a, b) => a + b, 0) / data.pricesOut.length)
       : null;
     
+    // Calcular stock disponible, asegurando que NUNCA sea negativo
+    const stockKg = Math.max(0, data.totalIn - data.totalOut);
+    
     result.push({
       id: uid(),
       flavorName,
-      totalKg: data.totalIn - data.totalOut, // Stock disponible en kg
+      plu: data.plu,
+      totalKg: stockKg, // Stock disponible en kg (nunca negativo)
       totalIn: data.totalIn,
       totalOut: data.totalOut,
       countIn: data.countIn,   // Baldes entrada
@@ -479,10 +575,24 @@ export async function listClientMovements(clientId: string, limit: number = 250)
     .limit(limit);
 
   if (error) throw error;
-  return (data || []).map(dbClientMovementToClientMovement);
+  
+  // Cargar flavors para obtener PLU
+  const { data: allFlavors } = await supabase
+    .from('flavors')
+    .select('name, plu');
+  
+  const flavorMap = new Map<string, string | null>();
+  (allFlavors || []).forEach(f => flavorMap.set(f.name, f.plu));
+  
+  // Mapear movimientos y agregar PLU
+  return (data || []).map(m => {
+    const movement = dbClientMovementToClientMovement(m);
+    movement.plu = flavorMap.get(movement.flavorName) || null;
+    return movement;
+  });
 }
 
-export async function insertClientMovement(clientId: string, input: Omit<Movement, "id" | "createdAt">): Promise<ClientMovement> {
+export async function insertClientMovement(clientId: string, input: Omit<Movement, "id" | "createdAt" | "plu">): Promise<ClientMovement> {
   const { data, error } = await supabase
     .from('client_movements')
     .insert({
@@ -520,7 +630,21 @@ export async function listAllClientMovements(limit: number = 1000): Promise<Clie
     .limit(limit);
 
   if (error) throw error;
-  return (data || []).map(dbClientMovementToClientMovement);
+  
+  // Cargar flavors para obtener PLU
+  const { data: allFlavors } = await supabase
+    .from('flavors')
+    .select('name, plu');
+  
+  const flavorMap = new Map<string, string | null>();
+  (allFlavors || []).forEach(f => flavorMap.set(f.name, f.plu));
+  
+  // Mapear movimientos y agregar PLU
+  return (data || []).map(m => {
+    const movement = dbClientMovementToClientMovement(m);
+    movement.plu = flavorMap.get(movement.flavorName) || null;
+    return movement;
+  });
 }
 
 export async function deleteClientFlavorMovements(clientId: string, flavorName: string): Promise<number> {
@@ -573,11 +697,20 @@ export async function getClientStockData(clientId: string): Promise<StockItem[]>
     .order('created_at', { ascending: false })
     .limit(10000);
 
+  // Cargar flavors para obtener PLU
+  const { data: allFlavors } = await supabase
+    .from('flavors')
+    .select('name, plu');
+  
+  const flavorMap = new Map<string, string | null>();
+  (allFlavors || []).forEach(f => flavorMap.set(f.name, f.plu));
+
   const stockMap = new Map<string, {
     totalOut: number;
     countOut: number;
     lastUpdated: string;
     pricesOut: number[];
+    plu: string | null;
   }>();
 
   for (const m of (allOut || [])) {
@@ -587,7 +720,8 @@ export async function getClientStockData(clientId: string): Promise<StockItem[]>
       totalOut: 0,
       countOut: 0,
       lastUpdated: move.createdAt,
-      pricesOut: []
+      pricesOut: [],
+      plu: flavorMap.get(move.flavorName) || null
     };
     current.totalOut += move.weightKg;
     current.countOut += 1;
@@ -605,6 +739,7 @@ export async function getClientStockData(clientId: string): Promise<StockItem[]>
     result.push({
       id: uid(),
       flavorName,
+      plu: data.plu,
       totalKg: data.totalOut,
       totalIn: 0,
       totalOut: data.totalOut,
@@ -627,7 +762,20 @@ export async function getClientPdfData(clientId: string): Promise<ClientMovement
     .order('created_at', { ascending: true })
     .limit(2000);
 
-  return (out || []).map(dbClientMovementToClientMovement);
+  // Cargar flavors para obtener PLU
+  const { data: allFlavors } = await supabase
+    .from('flavors')
+    .select('name, plu');
+  
+  const flavorMap = new Map<string, string | null>();
+  (allFlavors || []).forEach(f => flavorMap.set(f.name, f.plu));
+  
+  // Mapear movimientos y agregar PLU
+  return (out || []).map(m => {
+    const movement = dbClientMovementToClientMovement(m);
+    movement.plu = flavorMap.get(movement.flavorName) || null;
+    return movement;
+  });
 }
 
 export async function migrateOrphanOutflowsToClient(clientName: string): Promise<number> {
@@ -681,39 +829,117 @@ export async function migrateOrphanOutflowsToClient(clientName: string): Promise
   return orphanMovements.length;
 }
 
-export async function deleteMatchingInflows(clientMovements: ClientMovement[]): Promise<number> {
-  // Para cada movimiento del cliente, buscar y eliminar un movimiento de entrada que coincida
-  let deletedCount = 0;
+// Tipo para las casi-coincidencias encontradas al eliminar baldes
+export type AlmostMatch = {
+  clientMovement: ClientMovement;
+  inflowMatch: Movement;
+  diffWeight: string;
+  diffPrice: string;
+};
+
+/**
+ * Elimina baldes de entrada que coinciden con los movimientos del cliente
+ * @param clientMovements - Movimientos del cliente a procesar
+ * @param onAlmostMatch - Callback que se llama cuando hay una casi-coincidencia que requiere confirmación.
+ *                        Debe devolver Promise<boolean> indicando si eliminar o no.
+ * @returns Movimientos eliminados
+ */
+export async function deleteMatchingInflows(
+  clientMovements: ClientMovement[],
+  onAlmostMatch?: (match: AlmostMatch) => Promise<boolean>
+): Promise<Movement[]> {
+  const deletedMovements: Movement[] = [];
 
   for (const clientMovement of clientMovements) {
-    // Buscar movimiento de entrada que coincida por gusto y (precio o peso)
+    // Buscar movimiento de entrada que coincida por: GUSTO + CÓDIGO DE BARRAS
     const { data: matchingInflows } = await supabase
       .from('movements')
       .select('*')
       .eq('flow', 'in')
       .eq('flavor_name', clientMovement.flavorName)
+      .eq('barcode', clientMovement.barcode)
       .eq('status', 'ok');
 
     if (!matchingInflows || matchingInflows.length === 0) continue;
 
-    // Buscar coincidencia por precio o peso
-    const match = matchingInflows.find(inflow => 
-      (inflow.price_per_kg && clientMovement.pricePerKg && inflow.price_per_kg === clientMovement.pricePerKg) ||
-      (inflow.weight_kg && clientMovement.weightKg && Math.abs(parseFloat(inflow.weight_kg) - clientMovement.weightKg) < 0.001)
+    // PASO 1: Validar coincidencia EXACTA
+    let match = matchingInflows.find(inflow => 
+      inflow.flavor_name === clientMovement.flavorName &&
+      inflow.barcode === clientMovement.barcode &&
+      inflow.price_per_kg === clientMovement.pricePerKg &&
+      inflow.weight_kg && clientMovement.weightKg &&
+      Math.abs(parseFloat(inflow.weight_kg) - clientMovement.weightKg) < 0.001
     );
 
     if (match) {
-      // Eliminar el movimiento de entrada que coincide
+      // Coincidencia exacta → eliminar sin preguntar
+      const movementToDelete = dbMovementToMovement(match);
+      deletedMovements.push(movementToDelete);
+
       await supabase
         .from('movements')
         .delete()
         .eq('id', match.id);
       
-      deletedCount++;
+      console.log(`✓ Balde eliminado (coincidencia exacta): ${clientMovement.flavorName} (${clientMovement.barcode})`);
+      continue;
+    }
+
+    // PASO 2: Si NO hay coincidencia exacta, buscar "casi coincidencias" (1 error)
+    const almostMatches = matchingInflows.filter(inflow => {
+      const sameGusto = inflow.flavor_name === clientMovement.flavorName;
+      const sameBarcode = inflow.barcode === clientMovement.barcode;
+      const samePrice = inflow.price_per_kg === clientMovement.pricePerKg;
+      const sameWeight = inflow.weight_kg && clientMovement.weightKg && 
+                         Math.abs(parseFloat(inflow.weight_kg) - clientMovement.weightKg) < 0.001;
+
+      // Contar coincidencias
+      const matches = [sameGusto, sameBarcode, samePrice, sameWeight].filter(Boolean).length;
+      
+      // Retornar si hay 3 de 4 coincidencias (máximo 1 error)
+      return matches === 3;
+    });
+
+    if (almostMatches.length > 0 && onAlmostMatch) {
+      // Hay casi-coincidencia → llamar al callback para confirmar
+      const almost = almostMatches[0];
+      const diffWeight = almost.weight_kg && clientMovement.weightKg 
+        ? Math.abs(parseFloat(almost.weight_kg) - clientMovement.weightKg).toFixed(3)
+        : 'N/A';
+      const diffPrice = almost.price_per_kg !== clientMovement.pricePerKg 
+        ? `${almost.price_per_kg} vs ${clientMovement.pricePerKg}`
+        : 'igual';
+
+      const shouldDelete = await onAlmostMatch({
+        clientMovement,
+        inflowMatch: dbMovementToMovement(almost),
+        diffWeight,
+        diffPrice
+      });
+
+      if (shouldDelete) {
+        const movementToDelete = dbMovementToMovement(almost);
+        deletedMovements.push(movementToDelete);
+
+        await supabase
+          .from('movements')
+          .delete()
+          .eq('id', almost.id);
+        
+        console.log(`✓ Balde eliminado (casi-coincidencia): ${clientMovement.flavorName} (${clientMovement.barcode})`);
+      } else {
+        console.warn(`⚠️ Balde NO eliminado (usuario rechazó): ${clientMovement.flavorName} (${clientMovement.barcode})`);
+      }
+    } else if (almostMatches.length > 0) {
+      // No hay callback pero hay casi-coincidencia → no eliminar automáticamente
+      console.warn(`⚠️ Casi-coincidencia encontrada pero sin callback para confirmar: ${clientMovement.flavorName} (${clientMovement.barcode})`);
+    } else {
+      // No hay ni coincidencia exacta ni casi-coincidencia
+      console.warn(`❌ No hay coincidencia para: ${clientMovement.flavorName} (${clientMovement.barcode})`);
     }
   }
 
-  return deletedCount;
+  return deletedMovements;
 }
 
 export async function getStockForFlavor(flavorName: string): Promise<{ available: number; entrada: number; salida: number }> {
@@ -749,3 +975,115 @@ export async function getStockForFlavor(flavorName: string): Promise<{ available
   return { available, entrada, salida };
 }
 
+// Funciones para auditoría de exportaciones de PDF
+export async function createPdfExportAudit(
+  clientId: string,
+  exportedMovements: ClientMovement[],
+  deletedInflows: Movement[]
+): Promise<void> {
+  try {
+    // Convertir a JSON serializable explícitamente
+    const exportedMovementsJson = JSON.parse(JSON.stringify(exportedMovements));
+    const deletedInflowsJson = JSON.parse(JSON.stringify(deletedInflows));
+
+    const { error } = await supabase
+      .from('pdf_exports_audit')
+      .insert({
+        client_id: clientId,
+        exported_movements: exportedMovementsJson,
+        deleted_inflows: deletedInflowsJson,
+        is_reverted: false
+      });
+
+    if (error) {
+      console.error("Error creando auditoría:", error.message);
+      throw new Error(`Auditoría: ${error.message}`);
+    }
+
+    console.log("✓ Auditoría guardada exitosamente");
+  } catch (err) {
+    console.error("Error en createPdfExportAudit:", err);
+    throw err;
+  }
+}
+
+export async function listPdfExports(clientId: string): Promise<any[]> {
+  const { data, error } = await supabase
+    .from('pdf_exports_audit')
+    .select('*')
+    .eq('client_id', clientId)
+    .eq('is_reverted', false)
+    .order('exported_at', { ascending: false });
+
+  if (error) throw error;
+  return data || [];
+}
+
+export async function revertPdfExport(auditId: string): Promise<void> {
+  // Obtener el registro de auditoría
+  const { data: audit, error: auditError } = await supabase
+    .from('pdf_exports_audit')
+    .select('*')
+    .eq('id', auditId)
+    .single();
+
+  if (auditError) throw auditError;
+  if (!audit) throw new Error('Auditoría no encontrada');
+
+  // Reinsertar movimientos de clientes
+  const exportedMovements = audit.exported_movements as ClientMovement[];
+  for (const movement of exportedMovements) {
+    await supabase
+      .from('client_movements')
+      .insert({
+        id: movement.id,
+        client_id: movement.clientId,
+        created_at: movement.createdAt,
+        flow: movement.flow,
+        flavor_name: movement.flavorName,
+        barcode: movement.barcode,
+        raw: movement.raw,
+        weight_kg: movement.weightKg,
+        price_per_kg: movement.pricePerKg,
+        total: movement.total,
+        status: movement.status
+      });
+  }
+
+  // Reinsertar movimientos de entrada
+  const deletedInflows = audit.deleted_inflows as Movement[];
+  for (const movement of deletedInflows) {
+    await supabase
+      .from('movements')
+      .insert({
+        id: movement.id,
+        created_at: movement.createdAt,
+        flow: movement.flow,
+        flavor_name: movement.flavorName,
+        barcode: movement.barcode,
+        raw: movement.raw,
+        weight_kg: movement.weightKg,
+        price_per_kg: movement.pricePerKg,
+        total: movement.total,
+        status: movement.status
+      });
+  }
+
+  // Marcar auditoría como revertida
+  const { error: updateError } = await supabase
+    .from('pdf_exports_audit')
+    .update({ is_reverted: true, reverted_at: new Date().toISOString() })
+    .eq('id', auditId);
+
+  if (updateError) throw updateError;
+}
+
+export async function deletePdfExport(auditId: string): Promise<void> {
+  // Eliminar el registro de auditoría de forma definitiva
+  const { error } = await supabase
+    .from('pdf_exports_audit')
+    .delete()
+    .eq('id', auditId);
+
+  if (error) throw error;
+}
