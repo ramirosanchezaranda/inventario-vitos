@@ -59,7 +59,7 @@ export default function App() {
   const scanLikelyRef = useRef<boolean>(false);
   const isProcessingRef = useRef<boolean>(false);
   const lastSuccessfulScanRef = useRef<number>(0); // Timestamp del último scan exitoso
-  const MIN_SCAN_INTERVAL_MS = 500; // Mínimo 500ms entre scans exitosos
+  const MIN_SCAN_INTERVAL_MS = 10; // Mínimo 10ms entre scans exitosos
 
   const isMobile = useMemo(() => window.innerWidth < 900, []);
 
@@ -465,7 +465,7 @@ export default function App() {
       
       const now = Date.now();
       if (now - lastSuccessfulScanRef.current < MIN_SCAN_INTERVAL_MS) {
-        console.log('⚠️ Scan ignorado: demasiado rápido (< 500ms desde el último)');
+        console.log('⚠️ Scan ignorado: demasiado rápido (< 10ms desde el último)');
         return;
       }
 
