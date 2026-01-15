@@ -271,9 +271,11 @@ export default function App() {
       }
 
       // Guardar en salida del cliente
+      const flavor = flavors.find(f => f.name === selectedFlavor);
       const clientSaved = await insertClientMovement(selectedOutflowClient.id, {
         flow: ticketFlow,
         flavorName: selectedFlavor,
+        plu: flavor?.plu ?? null,
         barcode,
         raw: barcode,
         weightKg: ticketWeightKg,
@@ -286,9 +288,11 @@ export default function App() {
       setClientRefreshTrigger(prev => prev + 1);
       saved = clientSaved;
     } else {
+      const flavor = flavors.find(f => f.name === selectedFlavor);
       saved = await insertMovement({
         flow: ticketFlow,
         flavorName: selectedFlavor,
+        plu: flavor?.plu ?? null,
         barcode,
         raw: barcode,
         weightKg: ticketWeightKg,
@@ -389,9 +393,11 @@ export default function App() {
         return;
       }
 
+      const flavor = flavors.find(f => f.name === selectedFlavor);
       const clientSaved = await insertClientMovement(selectedOutflowClient.id, {
         flow: ticketFlow,
         flavorName: selectedFlavor,
+        plu: flavor?.plu ?? null,
         barcode: pendingScan.barcode,
         raw: pendingScan.raw,
         weightKg: pendingScan.weightKg,
@@ -404,9 +410,11 @@ export default function App() {
       setClientRefreshTrigger(prev => prev + 1);
       saved = clientSaved;
     } else {
+      const flavor = flavors.find(f => f.name === selectedFlavor);
       saved = await insertMovement({
         flow: ticketFlow,
         flavorName: selectedFlavor,
+        plu: flavor?.plu ?? null,
         barcode: pendingScan.barcode,
         raw: pendingScan.raw,
         weightKg: pendingScan.weightKg,
@@ -699,9 +707,11 @@ export default function App() {
               console.log(`✅ Balde disponible para salida (${availableStock} disponibles)`);
 
               // Guardar en salida del cliente
+              const flavor = flavors.find(f => f.name === effectiveFlavor);
               const clientSaved = await insertClientMovement(selectedOutflowClientRef.current.id, {
                 flow: ticketFlow,
                 flavorName: effectiveFlavor,
+                plu: flavor?.plu ?? null,
                 barcode: parsed.barcode,
                 raw: parsed.raw,
                 weightKg: parsed.weightKg,
@@ -715,9 +725,11 @@ export default function App() {
               saved = clientSaved;
             } else if (flow === "in") {
               // ENTRADA: Guardar directamente en movements
+              const flavor = flavors.find(f => f.name === effectiveFlavor);
               saved = await insertMovement({
                 flow: "in",
                 flavorName: effectiveFlavor,
+                plu: flavor?.plu ?? null,
                 barcode: parsed.barcode,
                 raw: parsed.raw,
                 weightKg: parsed.weightKg,
@@ -927,11 +939,7 @@ export default function App() {
                   refreshTrigger={clientRefreshTrigger} 
                 />
               ) : (
-<<<<<<< HEAD
-                <MovementsTable rows={rows} onVoid={onVoid} allFlavors={flavors} />
-=======
-                <MovementsTable rows={rows} onVoid={onVoid} onUpdatePrice={onUpdatePrice} />
->>>>>>> 1735b15e5f94878c31787b79afa43f9df5a2bf26
+                <MovementsTable rows={rows} onVoid={onVoid} allFlavors={flavors} onUpdatePrice={onUpdatePrice} />
               )}
             </div>
           </div>

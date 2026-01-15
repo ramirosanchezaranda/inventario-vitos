@@ -8,7 +8,7 @@ type Props = {
   onDelete?: (flavorName: string) => void;
 };
 
-type SortField = "flavorName" | "plu" | "totalIn" | "totalOut" | "totalKg" | "baldes" | "priceIn" | "priceOut" | "lastUpdated";
+type SortField = "flavorName" | "totalIn" | "totalOut" | "totalKg" | "baldes" | "priceIn" | "priceOut" | "lastUpdated";
 type SortDirection = "asc" | "desc";
 
 export default function StockTable({ items, onDelete }: Props) {
@@ -38,10 +38,6 @@ export default function StockTable({ items, onDelete }: Props) {
         case "flavorName":
           aVal = a.flavorName;
           bVal = b.flavorName;
-          break;
-        case "plu":
-          aVal = a.plu ? parseInt(a.plu) : null;
-          bVal = b.plu ? parseInt(b.plu) : null;
           break;
         case "totalIn":
           aVal = a.totalIn;
@@ -98,12 +94,6 @@ export default function StockTable({ items, onDelete }: Props) {
               </TableHead>
               <TableHead 
                 className="sticky top-0 bg-card cursor-pointer hover:bg-accent"
-                onClick={() => handleSort("plu")}
-              >
-                N° PLU<SortIcon field="plu" />
-              </TableHead>
-              <TableHead 
-                className="sticky top-0 bg-card cursor-pointer hover:bg-accent"
                 onClick={() => handleSort("totalIn")}
               >
                 Entrada<SortIcon field="totalIn" />
@@ -154,8 +144,8 @@ export default function StockTable({ items, onDelete }: Props) {
               const baldesIn = item.countIn;
               const baldesOut = item.countOut;
               
-              // Baldes disponibles = entrada - salida (nunca negativo)
-              const baldesDisponibles = Math.max(0, baldesIn - baldesOut);
+              // Baldes disponibles = entrada - salida
+              const baldesDisponibles = baldesIn - baldesOut;
               
               const baldesColor = 
                 baldesDisponibles >= 5 ? "bg-green-600 text-white" :
@@ -177,12 +167,7 @@ export default function StockTable({ items, onDelete }: Props) {
 
               return (
                 <TableRow key={item.id}>
-<<<<<<< HEAD
                   <TableCell className="font-semibold">{item.flavorName}</TableCell>
-=======
-                  <TableCell className="font-medium">{item.flavorName}</TableCell>
-                  <TableCell className="text-muted-foreground">{item.plu || "—"}</TableCell>
->>>>>>> 1735b15e5f94878c31787b79afa43f9df5a2bf26
                   <TableCell className="font-semibold text-green-600">
                     {baldesIn} {baldesIn === 1 ? "balde" : "baldes"} <span className="font-medium text-sm">({item.totalIn.toFixed(3)} kg)</span>
                   </TableCell>
