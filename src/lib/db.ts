@@ -853,3 +853,45 @@ export async function deletePdfExport(exportId: string): Promise<void> {
 
   if (error) throw error;
 }
+
+export async function createPdfExportAudit(
+  clientId: string, 
+  exportedMovements: any[], 
+  deletedInflows: any[]
+): Promise<void> {
+  const { error } = await supabase
+    .from('pdf_exports_audit')
+    .insert({
+      client_id: clientId,
+      exported_movements: exportedMovements,
+      deleted_inflows: deletedInflows,
+      revertible: true
+    });
+
+  if (error) throw error;
+}
+
+export async function updateClientMovementPrice(id: string, newPricePerKg: number): Promise<void> {
+  // Obtener el movimiento actual para calcular el nuevo total
+  const { data: movement, error: fetchError } = await supabase
+    .from('client_movements')
+    .select('*')
+    .eq('id', id)
+    .single();
+
+  if (fetchError) throw fetchError;
+  if (!movement) throw new Error('Client movement not found');
+
+  const weightKg = movement.weight_kg ? parseFloat(movement.weight_kg) : null;
+  const newTotal = weightKg != null ? Math.round(weightKg * newPricePerKg) : null;
+
+  const { error: updateError } = await supabase
+    .from('client_movements')
+    .update({
+      price_per_kg: newPricePerKg,
+      total: newTotal
+    })
+    .eq('id', id);
+
+  if (updateError) throw updateError;
+}
