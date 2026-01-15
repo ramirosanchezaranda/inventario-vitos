@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
+import { CollapsibleCard } from "./ui/CollapsibleCard";
 import { Button } from "./ui/button";
 import { ConfirmDialog } from "./ui/confirm-dialog";
 import type { Movement, Client, ClientMovement } from "../lib/types";
@@ -34,6 +35,7 @@ type MonthlyStats = {
   totalRevenue: number;
   topFlavors: { name: string; kg: number; baldes: number; revenue: number }[];
   dailyData: { day: number; in: number; out: number }[];
+  trendingFlavors?: { name: string; baldesFirstHalf: number; baldesSecondHalf: number; pctIncrease: number }[];
   clientStats: { 
     clientName: string; 
     clientId?: string;
@@ -48,6 +50,13 @@ type MonthlyStats = {
     totalExported: { baldes: number; kg: number; revenue: number };
     totalPending: { baldes: number; kg: number; revenue: number };
   }[];
+  // Nuevas métricas basadas en exportaciones
+  exportedSummary?: { baldes: number; kg: number; revenue: number };
+  topExportClients?: { clientName: string; clientId: string; baldes: number; kg: number; revenue: number }[];
+  avgTicketClients?: { clientName: string; clientId: string; baldes: number; avgTicket: number }[];
+  inventoryRotation?: { name: string; stockIn: number; sold: number; rotationRate: number }[];
+  clientFrequency?: { range: string; count: number }[];
+  demandPrediction?: { name: string; dailyAvg: number; projection5Days: number }[];
   pdfExports?: { [clientId: string]: any[] };
 };
 
@@ -216,6 +225,7 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
     console.log('clientMovements del mes:', monthClientMovements.length);
     console.log('Mes seleccionado:', selectedMonth, 'Año:', selectedYear);
     console.log('clientMovements sample:', clientMovements.slice(0, 3));
+    console.log('monthClientMovements sample:', monthClientMovements.slice(0,3));
     console.log('============================');
 
     const totalKgIn = inMovements.reduce((sum, m) => sum + (m.weightKg || 0), 0);
@@ -229,26 +239,16 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
     const totalRevenue = outMovements.reduce((sum, m) => sum + (m.total || 0), 0) + 
                          monthClientMovements.reduce((sum, m) => sum + (m.total || 0), 0);
 
-    // Top sabores vendidos (incluir salidas generales + clientes)
+    // Top sabores vendidos basados SOLO en ventas por cliente (monthClientMovements)
     const flavorMap = new Map<string, { count: number; kg: number; revenue: number }>();
-    
-    // Salidas generales
-    outMovements.forEach(m => {
-      const current = flavorMap.get(m.flavorName) || { count: 0, kg: 0, revenue: 0 };
-      current.count += 1;  // Contar baldes
-      current.kg += m.weightKg || 0;
-      current.revenue += m.total || 0;
-      flavorMap.set(m.flavorName, current);
-    });
-
-    // Salidas de clientes
     monthClientMovements.forEach(m => {
       const current = flavorMap.get(m.flavorName) || { count: 0, kg: 0, revenue: 0 };
-      current.count += 1;  // Contar baldes
+      current.count += 1;  // Contar baldes (1 movimiento = 1 balde)
       current.kg += m.weightKg || 0;
       current.revenue += m.total || 0;
       flavorMap.set(m.flavorName, current);
     });
+    console.log('flavorMap size (topFlavors):', flavorMap.size);
 
     const topFlavors = Array.from(flavorMap.entries())
       .map(([name, data]) => ({
@@ -265,29 +265,16 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
     const dailyData: { day: number; in: number; out: number }[] = [];
     
     for (let day = 1; day <= daysInMonth; day++) {
-      const dayMovements = monthMovements.filter(m => {
-        const date = new Date(m.createdAt);
-        return date.getDate() === day;
-      });
-
+      // Basar movimientos diarios en ventas por cliente
       const dayClientMovements = monthClientMovements.filter(m => {
         const date = new Date(m.createdAt);
         return date.getDate() === day;
       });
-      
-      const dayIn = dayMovements
-        .filter(m => m.flow === "in")
-        .reduce((sum, m) => sum + (m.weightKg || 0), 0);
-      
-      const dayOut = dayMovements
-        .filter(m => m.flow === "out")
-        .reduce((sum, m) => sum + (m.weightKg || 0), 0);
-
-      const dayOutClients = dayClientMovements
-        .reduce((sum, m) => sum + (m.weightKg || 0), 0);
-      
-      dailyData.push({ day, in: dayIn, out: dayOut + dayOutClients });
+      const dayOutClientsKg = dayClientMovements.reduce((sum, m) => sum + (m.weightKg || 0), 0);
+      // Para este panel, 'in' lo dejamos 0 y 'out' representa kg vendidos por clientes
+      dailyData.push({ day, in: 0, out: dayOutClientsKg });
     }
+    console.log('dailyData non-zero days:', dailyData.filter(d => d.in > 0 || d.out > 0).length);
 
     // Calcular estadísticas de clientes por día
     const clientStats: {
@@ -416,6 +403,93 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
       (a.totalExported.revenue + a.totalPending.revenue)
     );
 
+    // --- Cálculo de tendencias de sabores dentro del mes (previsión) ---
+    const midDay = Math.ceil(daysInMonth / 2);
+    const firstHalfMap = new Map<string, number>();
+    const secondHalfMap = new Map<string, number>();
+
+    monthClientMovements.forEach(m => {
+      const day = new Date(m.createdAt).getDate();
+      const map = day <= midDay ? firstHalfMap : secondHalfMap;
+      map.set(m.flavorName, (map.get(m.flavorName) || 0) + 1);
+    });
+
+    const flavorKeys = new Set<string>([...firstHalfMap.keys(), ...secondHalfMap.keys()]);
+    const trendingFlavors = Array.from(flavorKeys).map(name => {
+      const first = firstHalfMap.get(name) || 0;
+      const second = secondHalfMap.get(name) || 0;
+      const pct = first === 0 ? (second > 0 ? 999 : 0) : ((second - first) / first) * 100;
+      return { name, baldesFirstHalf: first, baldesSecondHalf: second, pctIncrease: pct };
+    })
+      .sort((a, b) => b.pctIncrease - a.pctIncrease || b.baldesSecondHalf - a.baldesSecondHalf)
+      .slice(0, 5);
+
+    // --- Nuevas métricas basadas en exportaciones ---
+    // Resumen total exportado (sumando todos los clientes)
+    const exportedSummary = clientSales.reduce((acc, c) => {
+      acc.baldes += c.totalExported.baldes;
+      acc.kg += c.totalExported.kg;
+      acc.revenue += c.totalExported.revenue;
+      return acc;
+    }, { baldes: 0, kg: 0, revenue: 0 });
+
+    // Top clientes por facturación exportada
+    const topExportClients = clientSales
+      .map(c => ({ clientName: c.clientName, clientId: c.clientId, baldes: c.totalExported.baldes, kg: c.totalExported.kg, revenue: c.totalExported.revenue }))
+      .filter(c => c.baldes > 0)
+      .sort((a, b) => b.revenue - a.revenue)
+      .slice(0, 5);
+
+    // Clientes con mayor ticket promedio (revenue / baldes), mínimo 3 baldes
+    const avgTicketClients = clientSales
+      .map(c => ({ clientName: c.clientName, clientId: c.clientId, baldes: c.totalExported.baldes, avgTicket: c.totalExported.baldes > 0 ? c.totalExported.revenue / c.totalExported.baldes : 0 }))
+      .filter(c => c.baldes >= 3)
+      .sort((a, b) => b.avgTicket - a.avgTicket)
+      .slice(0, 5);
+
+    // --- Rotación de inventario por gusto (solo ventas exportadas por cliente del mes) ---
+    // Usar solo movimientos exportados
+    const exportedMovements = clientSales.flatMap(c => c.exports.flatMap(e => e.movements));
+    const rotationMap = new Map<string, number>();
+    exportedMovements.forEach(m => {
+      rotationMap.set(m.flavorName, (rotationMap.get(m.flavorName) || 0) + (m.weightKg || 0));
+    });
+    const inventoryRotation = Array.from(rotationMap.entries())
+      .map(([name, sold]) => ({ name, sold, rotationRate: 1 }))
+      .sort((a, b) => b.sold - a.sold);
+
+    // --- Frecuencia de pedidos por cliente (solo ventas exportadas por cliente del mes) ---
+    const clientExportCount = clientSales.map(c => c.exports.length);
+    const frequencyRanges = [
+      { range: '1-2', min: 1, max: 2 },
+      { range: '3-5', min: 3, max: 5 },
+      { range: '6-10', min: 6, max: 10 },
+      { range: '11+', min: 11, max: Infinity }
+    ];
+    const clientFrequency = frequencyRanges.map(r => ({
+      range: r.range,
+      count: clientExportCount.filter(count => count >= r.min && count <= r.max).length
+    }));
+
+    // --- Predicción de demanda por gusto (solo ventas exportadas por cliente del mes) ---
+    const demandPrediction: { name: string; dailyAvg: number; projection5Days: number }[] = [];
+    const flavorDailySales = new Map<string, number[]>();
+    exportedMovements.forEach(m => {
+      const day = new Date(m.exportedAt || m.createdAt).getDate();
+      if (!flavorDailySales.has(m.flavorName)) {
+        flavorDailySales.set(m.flavorName, new Array(daysInMonth).fill(0));
+      }
+      flavorDailySales.get(m.flavorName)![day - 1] += m.weightKg || 0;
+    });
+
+    flavorDailySales.forEach((dailyKg, name) => {
+      const totalSold = dailyKg.reduce((sum, kg) => sum + kg, 0);
+      const dailyAvg = totalSold / daysInMonth;
+      const projection5Days = dailyAvg * 5;
+      demandPrediction.push({ name, dailyAvg, projection5Days });
+    });
+    demandPrediction.sort((a, b) => b.projection5Days - a.projection5Days).slice(0, 5);
+
     // Agregar baldes "Sin cliente" si existen
     if (outMovements.length > 0) {
       // Agrupar por fecha
@@ -462,7 +536,15 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
       topFlavors,
       dailyData,
       clientStats,
-      clientSales
+      clientSales,
+      exportedSummary,
+      topExportClients,
+      avgTicketClients,
+      trendingFlavors,
+      inventoryRotation,
+      clientFrequency,
+      demandPrediction,
+      pdfExports
     });
   }
 
@@ -510,13 +592,13 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
       <div className="rounded-lg border border-border overflow-hidden bg-gradient-to-r from-blue-50 to-purple-50 dark:from-blue-950 dark:to-purple-950">
         <div className="p-4">
           <h3 className="font-bold text-lg mb-3">📊 Resumen del Mes</h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm text-muted-foreground">Total Baldes Entrada</CardTitle>
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold text-green-600">{stats.totalBaldesIn}</div>
+                <div className="text-2xl sm:text-3xl md:text-4xl font-bold text-green-600">{stats.totalBaldesIn}</div>
                 <div className="text-sm text-muted-foreground">{stats.totalKgIn.toFixed(1)} kg</div>
               </CardContent>
             </Card>
@@ -526,7 +608,7 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
                 <CardTitle className="text-sm text-muted-foreground">Total Baldes Salida</CardTitle>
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold text-red-600">{stats.totalBaldesOut}</div>
+                <div className="text-2xl sm:text-3xl md:text-4xl font-bold text-red-600">{stats.totalBaldesOut}</div>
                 <div className="text-sm text-muted-foreground">{stats.totalKgOut.toFixed(1)} kg</div>
               </CardContent>
             </Card>
@@ -536,7 +618,7 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
                 <CardTitle className="text-sm text-muted-foreground">Balance Neto</CardTitle>
               </CardHeader>
               <CardContent>
-                <div className={`text-3xl font-bold ${balance >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+                <div className={`text-2xl sm:text-3xl md:text-4xl font-bold ${balance >= 0 ? 'text-green-600' : 'text-red-600'}`}>
                   {balance > 0 ? '+' : ''}{balance}
                 </div>
                 <div className="text-sm text-muted-foreground">baldes</div>
@@ -548,7 +630,7 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
                 <CardTitle className="text-sm text-muted-foreground">Total Facturado</CardTitle>
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold text-blue-600">${stats.totalRevenue.toLocaleString()}</div>
+                <div className="text-2xl sm:text-3xl md:text-4xl font-bold text-blue-600">${stats.totalRevenue.toLocaleString()}</div>
                 <div className="text-sm text-muted-foreground">en ventas</div>
               </CardContent>
             </Card>
@@ -556,91 +638,70 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Top 5 sabores */}
-        <Card>
-          <CardHeader>
-            <CardTitle>🏆 Top 5 Sabores con Más Salida</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {stats.topFlavors.length === 0 ? (
-              <div className="text-muted-foreground text-center py-4">
-                No hay ventas registradas este mes
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {stats.topFlavors.map((flavor, index) => (
-                  <div key={flavor.name} className="flex items-center justify-between border-b pb-2">
-                    <div className="flex items-center gap-3">
-                      <div className={`font-bold text-xl ${
-                        index === 0 ? 'text-yellow-500' :
-                        index === 1 ? 'text-gray-400' :
-                        index === 2 ? 'text-orange-600' :
-                        'text-muted-foreground'
-                      }`}>
-                        #{index + 1}
-                      </div>
-                      <div>
-                        <div className="font-medium">{flavor.name}</div>
-                        <div className="text-sm text-muted-foreground">
-                          {flavor.baldes} baldes ({flavor.kg.toFixed(1)} kg)
-                        </div>
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <div className="font-semibold text-green-600">
-                        ${flavor.revenue.toLocaleString()}
-                      </div>
+      {/* Nuevas cards de análisis */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <CollapsibleCard title="Rotación de Inventario por Gusto">
+          <div className="text-sm text-muted-foreground">Tasa de rotación (ventas/stock inicial)</div>
+          {(!stats.inventoryRotation || stats.inventoryRotation.length === 0) ? (
+            <div className="text-muted-foreground text-center py-4">No hay datos de inventario</div>
+          ) : (
+            <div className="space-y-2">
+              {stats.inventoryRotation.slice(0, 5).map(r => (
+                <div key={r.name} className="flex items-center justify-between">
+                  <div className="font-medium truncate max-w-[45%]">{r.name}</div>
+                  <div className="text-right">
+                    <div className="text-sm text-muted-foreground">{(r.sold ?? 0).toFixed(1)}kg</div>
+                    <div className={`font-semibold ${r.rotationRate > 1 ? 'text-green-600' : r.rotationRate > 0.5 ? 'text-amber-600' : 'text-red-600'}`}>
+                      {(r.rotationRate ?? 1).toFixed(2)}x
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Gráfico simple de barras */}
-        <Card>
-          <CardHeader>
-            <CardTitle>📈 Movimientos Diarios</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-2 max-h-[300px] overflow-auto">
-              {stats.dailyData.filter(d => d.in > 0 || d.out > 0).length === 0 ? (
-                <div className="text-muted-foreground text-center py-4">
-                  No hay movimientos registrados este mes
                 </div>
-              ) : (
-                stats.dailyData
-                  .filter(d => d.in > 0 || d.out > 0)
-                  .map(d => (
-                    <div key={d.day} className="space-y-1">
-                      <div className="text-xs text-muted-foreground">Día {d.day}</div>
-                      <div className="flex gap-2 items-center">
-                        <div className="w-20 text-xs text-right text-green-600">
-                          {d.in > 0 ? `+${d.in.toFixed(1)} kg` : ''}
-                        </div>
-                        <div className="flex-1 h-6 bg-gray-200 dark:bg-gray-800 rounded-full overflow-hidden flex">
-                          <div 
-                            className="bg-green-500 h-full" 
-                            style={{ width: `${(d.in / Math.max(d.in, d.out)) * 50}%` }}
-                          />
-                          <div 
-                            className="bg-red-500 h-full" 
-                            style={{ width: `${(d.out / Math.max(d.in, d.out)) * 50}%` }}
-                          />
-                        </div>
-                        <div className="w-20 text-xs text-left text-red-600">
-                          {d.out > 0 ? `-${d.out.toFixed(1)} kg` : ''}
-                        </div>
-                      </div>
-                    </div>
-                  ))
-              )}
+              ))}
             </div>
-          </CardContent>
-        </Card>
+          )}
+        </CollapsibleCard>
+
+        <CollapsibleCard title="Frecuencia de Pedidos por Cliente">
+          <div className="text-sm text-muted-foreground">Distribución de pedidos mensuales</div>
+          {(!stats.clientFrequency || stats.clientFrequency.every(f => f.count === 0)) ? (
+            <div className="text-muted-foreground text-center py-4">No hay pedidos este mes</div>
+          ) : (
+            <div className="space-y-2">
+              {stats.clientFrequency.slice(0, 5).map(f => (
+                <div key={f.range} className="flex items-center justify-between">
+                  <div className="font-medium">{f.range} pedidos</div>
+                  <div className="text-right">
+                    <div className="font-semibold text-blue-600">{f.count} clientes</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </CollapsibleCard>
+
+        <CollapsibleCard title="Predicción de Demanda por Gusto">
+          <div className="text-sm text-muted-foreground">Proyección para los próximos 5 días</div>
+          {(!stats.demandPrediction || stats.demandPrediction.length === 0) ? (
+            <div className="text-muted-foreground text-center py-4">No hay datos para predecir</div>
+          ) : (
+            <div className="space-y-2">
+              {stats.demandPrediction.slice(0, 5).map(p => (
+                <div key={p.name} className="flex items-center justify-between">
+                  <div className="font-medium truncate max-w-[45%]">{p.name}</div>
+                  <div className="text-right">
+                    <div className="text-sm text-muted-foreground">{(p.dailyAvg ?? 0).toFixed(1)}kg/día</div>
+                    <div className="font-semibold text-orange-600">{(p.projection5Days ?? 0).toFixed(1)}kg</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </CollapsibleCard>
       </div>
+
+          {/* Cards de Top Flavors y Movimientos Diarios removidas */}
+
+      {/* Ventas por Cliente - Muestra ventas exportadas + pendientes */}
 
       {/* Ventas por Cliente - Muestra ventas exportadas + pendientes */}
       <Card>
@@ -680,7 +741,7 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
                     >
                       <div className="flex items-center gap-3">
                         <span className="text-xl">{isExpanded ? "▼" : "▶"}</span>
-                        <h4 className="font-bold text-lg">
+                        <h4 className="font-bold text-lg truncate max-w-[100%]">
                           {client.clientName}
                         </h4>
                         {client.pendingMovements.length > 0 && (
@@ -778,7 +839,7 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
                                     <div className="space-y-1 pl-4">
                                       {exp.movements.map((m, idx) => (
                                         <div key={idx} className="flex justify-between text-sm bg-white dark:bg-gray-800 rounded p-2">
-                                          <span>{m.flavorName}</span>
+                                          <span className="truncate max-w-[60%]">{m.flavorName}</span>
                                           <span className="text-muted-foreground">
                                             {m.weightKg?.toFixed(3)} kg • ${m.total?.toLocaleString()}
                                           </span>

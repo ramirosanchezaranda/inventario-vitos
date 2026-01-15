@@ -243,24 +243,28 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient, onCli
   }, [allClientMovements, totalsSortField, totalsSortDirection]);
 
   // Calcular gustos que tienen entrada pero NO tienen salida (ni general ni clientes)
-  const unsoldFlavors = useMemo(() => {
-    // Obtener gustos que tienen entrada
-    const flavorsWithInflow = new Set(inflowRows.filter(r => r.status === "ok").map(r => r.flavorName));
-    
-    // Obtener gustos que tienen salida general
-    const flavorsWithGeneralOutflow = new Set(rows.filter(r => r.status === "ok").map(r => r.flavorName));
-    
-    // Obtener gustos que tienen salida a clientes
-    const flavorsWithClientOutflow = new Set(allClientMovements.filter(m => m.status === "ok").map(m => m.flavorName));
-    
-    // Filtrar flavors que están en entrada pero NO en ninguna salida
-    return allFlavors.filter(f => {
-      const hasInflow = flavorsWithInflow.has(f.name);
-      const hasGeneralOutflow = flavorsWithGeneralOutflow.has(f.name);
-      const hasClientOutflow = flavorsWithClientOutflow.has(f.name);
-      
-      return hasInflow && !hasGeneralOutflow && !hasClientOutflow;
+  // Calcular baldes sin salida por gusto
+  const unsoldBuckets = useMemo(() => {
+    // Agrupar movimientos de entrada por gusto
+    const inflowByFlavor = new Map();
+    inflowRows.filter(r => r.status === "ok").forEach(r => {
+      if (!inflowByFlavor.has(r.flavorName)) inflowByFlavor.set(r.flavorName, []);
+      inflowByFlavor.get(r.flavorName).push(r);
     });
+    // Agrupar movimientos de salida (general y clientes) por gusto
+    const outflowBarcodes = new Set([
+      ...rows.filter(r => r.status === "ok").map(r => r.barcode),
+      ...allClientMovements.filter(m => m.status === "ok").map(m => m.barcode)
+    ]);
+    // Para cada gusto, contar baldes de entrada que no tienen salida
+    return allFlavors.map(f => {
+      const inflows = inflowByFlavor.get(f.name) || [];
+      const unsold = inflows.filter(r => !outflowBarcodes.has(r.barcode));
+      return {
+        flavor: f,
+        count: unsold.length
+      };
+    }).filter(item => item.count > 0);
   }, [inflowRows, rows, allClientMovements, allFlavors]);
 
   async function refreshClients() {
@@ -647,19 +651,36 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient, onCli
       console.log('PDF exportado para cliente:', selectedClient.id, selectedClient.name);
       console.log('Movimientos del cliente:', movements.length);
       
-      // Registrar la exportación en auditoría
-      await createPdfExportAudit(selectedClient.id, movements, []);
-      console.log('Auditoría registrada');
-      
-      // ELIMINAR los movimientos del cliente después de exportar
+      // Serializar movimientos a JSON plano
+      const plainMovements = movements.map(m => ({
+        id: m.id,
+        createdAt: m.createdAt,
+        flow: m.flow,
+        flavorName: m.flavorName,
+        plu: m.plu,
+        barcode: m.barcode,
+        raw: m.raw,
+        weightKg: m.weightKg,
+        pricePerKg: m.pricePerKg,
+        total: m.total,
+        status: m.status,
+        clientId: m.clientId
+      }));
+      let auditError = null;
+      try {
+        await createPdfExportAudit(selectedClient.id, plainMovements, []);
+        console.log('Auditoría registrada');
+      } catch (err) {
+        auditError = err;
+        console.error('Error al guardar auditoría:', err);
+        toast("Advertencia: PDF exportado pero no se guardó auditoría", { description: String(err) });
+      }
+      // ELIMINAR los movimientos del cliente después de exportar (restaurado)
       await deleteAllClientMovements(selectedClient.id);
       console.log('Movimientos del cliente eliminados');
-      
-      // Refrescar datos del cliente para vaciar la tabla
       await refreshClientData(selectedClient.id);
-      
       toast("PDF exportado correctamente", {
-        description: `${movements.length} ventas exportadas y eliminadas de la cuenta`
+        description: `${movements.length} ventas exportadas y eliminadas de la cuenta${auditError ? ' (sin auditoría)' : ''}`
       });
     } catch (e) {
       toast("Error al exportar PDF");
@@ -1057,37 +1078,29 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient, onCli
         </>
       )}
 
-      {/* Gustos sin salida (con entrada pero sin vender) */}
-      {unsoldFlavors.length > 0 && (
+      {/* Baldes sin salida (con entrada pero sin vender) */}
+      {unsoldBuckets.length > 0 && (
         <Card className="p-3 bg-muted/50 border-dashed">
-          <button
-            className="w-full flex items-center justify-between text-left"
-            onClick={() => setShowUnsoldFlavors(!showUnsoldFlavors)}
-          >
-            <div className="flex items-center gap-2">
-              <span className="text-lg">{showUnsoldFlavors ? "▼" : "▶"}</span>
-              <span className="text-sm font-semibold text-muted-foreground">
-                Gustos sin salida
-              </span>
-              <span className="inline-flex items-center justify-center px-2 py-0.5 text-sm font-bold rounded-full bg-orange-500 text-white">
-                {unsoldFlavors.length}
-              </span>
-            </div>
-          </button>
-          
-          {showUnsoldFlavors && (
-            <div className="mt-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
-              {unsoldFlavors.map(flavor => (
-                <div 
-                  key={flavor.id} 
-                  className="text-sm px-2 py-1.5 rounded bg-card border border-border text-foreground flex justify-between items-center gap-2"
-                >
-                  <span className="font-medium">{flavor.name}</span>
-                  <span className="font-mono text-xs font-semibold bg-muted px-1.5 py-0.5 rounded">{flavor.plu || '—'}</span>
-                </div>
-              ))}
-            </div>
-          )}
+          <div className="w-full flex items-center gap-2 mb-2">
+            <span className="text-sm font-semibold text-muted-foreground">
+              Baldes sin salida
+            </span>
+            <span className="inline-flex items-center justify-center px-2 py-0.5 text-sm font-bold rounded-full bg-orange-500 text-white">
+              {unsoldBuckets.reduce((sum, item) => sum + item.count, 0)}
+            </span>
+          </div>
+          <div className="mt-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
+            {unsoldBuckets.map(item => (
+              <div 
+                key={item.flavor.id} 
+                className="text-sm px-2 py-1.5 rounded bg-card border border-border text-foreground flex justify-between items-center gap-2"
+              >
+                <span className="font-medium">{item.flavor.name}</span>
+                <span className="font-mono text-xs font-semibold bg-muted px-1.5 py-0.5 rounded">{item.flavor.plu || '—'}</span>
+                <span className="font-bold text-orange-600">{item.count} balde{item.count > 1 ? 's' : ''}</span>
+              </div>
+            ))}
+          </div>
         </Card>
       )}
       
