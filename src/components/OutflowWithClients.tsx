@@ -5,7 +5,7 @@ import { Card } from "./ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
 import { toast } from "./ui/sonner";
 import { ConfirmDialog } from "./ui/confirm-dialog";
-import type { Client, ClientMovement } from "../lib/types";
+import type { Client, ClientMovement, Flavor } from "../lib/types";
 import {
   createClient,
   deleteClient,
@@ -32,6 +32,8 @@ type Props = {
   onClientSelect?: (client: Client | null) => void;
   allClientMovements?: ClientMovement[];
   refreshTrigger?: number;
+  allFlavors?: Flavor[];
+  inflowRows?: Movement[];
 };
 
 type SortField = "flavorName" | "plu" | "countOut" | "totalOut" | "averagePricePerKgOut" | "totalPrice" | "createdAt";
@@ -45,7 +47,7 @@ const getBaldeColor = (count: number) => {
   return "text-green-600";
 };
 
-export default function OutflowWithClients({ rows, onVoid, selectedClient, onClientSelect, allClientMovements = [], refreshTrigger }: Props) {
+export default function OutflowWithClients({ rows, onVoid, selectedClient, onClientSelect, allClientMovements = [], refreshTrigger, allFlavors = [], inflowRows = [] }: Props) {
   const [clients, setClients] = useState<Client[]>([]);
   const [newClientName, setNewClientName] = useState("");
   const [clientMovements, setClientMovements] = useState<ClientMovement[]>([]);
@@ -72,6 +74,9 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient, onCli
 
   // Estado para expandir/colapsar gustos
   const [expandedFlavors, setExpandedFlavors] = useState<Set<string>>(new Set());
+  
+  // Estado para mostrar/ocultar gustos sin salida
+  const [showUnsoldFlavors, setShowUnsoldFlavors] = useState(false);
 
   // Estados para diálogos de confirmación
   const [confirmDialog, setConfirmDialog] = useState<{
@@ -236,6 +241,27 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient, onCli
       return 0;
     });
   }, [allClientMovements, totalsSortField, totalsSortDirection]);
+
+  // Calcular gustos que tienen entrada pero NO tienen salida (ni general ni clientes)
+  const unsoldFlavors = useMemo(() => {
+    // Obtener gustos que tienen entrada
+    const flavorsWithInflow = new Set(inflowRows.filter(r => r.status === "ok").map(r => r.flavorName));
+    
+    // Obtener gustos que tienen salida general
+    const flavorsWithGeneralOutflow = new Set(rows.filter(r => r.status === "ok").map(r => r.flavorName));
+    
+    // Obtener gustos que tienen salida a clientes
+    const flavorsWithClientOutflow = new Set(allClientMovements.filter(m => m.status === "ok").map(m => m.flavorName));
+    
+    // Filtrar flavors que están en entrada pero NO en ninguna salida
+    return allFlavors.filter(f => {
+      const hasInflow = flavorsWithInflow.has(f.name);
+      const hasGeneralOutflow = flavorsWithGeneralOutflow.has(f.name);
+      const hasClientOutflow = flavorsWithClientOutflow.has(f.name);
+      
+      return hasInflow && !hasGeneralOutflow && !hasClientOutflow;
+    });
+  }, [inflowRows, rows, allClientMovements, allFlavors]);
 
   async function refreshClients() {
     try {
@@ -1029,6 +1055,40 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient, onCli
             </Card>
           )}
         </>
+      )}
+
+      {/* Gustos sin salida (con entrada pero sin vender) */}
+      {unsoldFlavors.length > 0 && (
+        <Card className="p-3 bg-muted/50 border-dashed">
+          <button
+            className="w-full flex items-center justify-between text-left"
+            onClick={() => setShowUnsoldFlavors(!showUnsoldFlavors)}
+          >
+            <div className="flex items-center gap-2">
+              <span className="text-lg">{showUnsoldFlavors ? "▼" : "▶"}</span>
+              <span className="text-sm font-semibold text-muted-foreground">
+                Gustos sin salida
+              </span>
+              <span className="inline-flex items-center justify-center px-2 py-0.5 text-sm font-bold rounded-full bg-orange-500 text-white">
+                {unsoldFlavors.length}
+              </span>
+            </div>
+          </button>
+          
+          {showUnsoldFlavors && (
+            <div className="mt-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
+              {unsoldFlavors.map(flavor => (
+                <div 
+                  key={flavor.id} 
+                  className="text-sm px-2 py-1.5 rounded bg-card border border-border text-foreground flex justify-between items-center gap-2"
+                >
+                  <span className="font-medium">{flavor.name}</span>
+                  <span className="font-mono text-xs font-semibold bg-muted px-1.5 py-0.5 rounded">{flavor.plu || '—'}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
       )}
       
       {/* Diálogo de confirmación */}

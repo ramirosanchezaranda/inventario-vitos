@@ -130,6 +130,8 @@ export default function App() {
     };
   }, [stockItems]);
 
+  const [inflowRows, setInflowRows] = useState<Movement[]>([]);
+
   async function refresh() {
     if (flow === "stock") {
       const stock = await getStock();
@@ -150,6 +152,9 @@ export default function App() {
       setAllClientMovements(clientMovs);
       const r = await listMovements(flow, 250);
       setRows(r);
+      // Cargar también movimientos de entrada para calcular "Gustos sin salida"
+      const inflowData = await listMovements("in", 10000);
+      setInflowRows(inflowData);
     } else {
       const r = await listMovements(flow, 250);
       setRows(r);
@@ -936,7 +941,9 @@ export default function App() {
                     setSelectedOutflowClient(client);
                   }} 
                   allClientMovements={allClientMovements} 
-                  refreshTrigger={clientRefreshTrigger} 
+                  refreshTrigger={clientRefreshTrigger}
+                  allFlavors={flavors}
+                  inflowRows={inflowRows}
                 />
               ) : (
                 <MovementsTable rows={rows} onVoid={onVoid} allFlavors={flavors} onUpdatePrice={onUpdatePrice} />
