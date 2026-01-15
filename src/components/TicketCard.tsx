@@ -148,7 +148,7 @@ export default function TicketCard(p: Props) {
                 size="lg"
                 onClick={handleManualAdd}
                 className="w-full font-semibold"
-                disabled={!p.flavorName || !p.weightKg || !p.pricePerKg}
+                disabled={!p.flavorName}
               >
                 Agregar Manualmente
               </Button>

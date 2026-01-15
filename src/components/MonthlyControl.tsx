@@ -361,7 +361,8 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
             barcode: m.barcode,
             weightKg: m.weightKg || m.weight_kg || 0,
             pricePerKg: m.pricePerKg || m.price_per_kg || 0,
-            total: m.total || 0
+            total: m.total || 0,
+            esBaldeViejo: m.esBaldeViejo || false
           })),
           total: {
             baldes: movements.length,

@@ -13,6 +13,7 @@ export type StockItem = {
   lastUpdated: string;
   averagePricePerKgIn: number | null;
   averagePricePerKgOut: number | null;
+  esBaldeViejo?: boolean;
 };
 
 export type Flavor = {
@@ -36,6 +37,7 @@ export type Movement = {
   pricePerKg: number | null;
   total: number | null;
   status: Status;
+  esBaldeViejo?: boolean;
 };
 
 export type Client = {
@@ -47,4 +49,5 @@ export type Client = {
 
 export type ClientMovement = Movement & {
   clientId: string;
+  esBaldeViejo?: boolean;
 };

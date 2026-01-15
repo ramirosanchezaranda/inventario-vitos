@@ -235,21 +235,15 @@ export default function App() {
       toast("Error", { description: "Seleccioná un gusto primero." });
       return;
     }
-    if (ticketWeightKg == null || ticketWeightKg <= 0) {
-      toast("Error", { description: "Ingresá un peso válido." });
-      return;
-    }
-    if (ticketPricePerKg == null || ticketPricePerKg <= 0) {
-      toast("Error", { description: "Ingresá un precio válido." });
-      return;
-    }
-
+    // Permitir peso y precio null para baldes viejos
     const barcode = ticketBarcode || `MANUAL-${Date.now()}`;
-    const total = Math.round(ticketWeightKg * ticketPricePerKg);
+    const total = (ticketWeightKg != null && ticketPricePerKg != null) ? Math.round(ticketWeightKg * ticketPricePerKg) : null;
 
     let saved: Movement | ClientMovement;
 
-    // Si hay cliente seleccionado en salida, guardar en client_movements
+    // Si es carga manual, siempre es balde viejo
+    const esBaldeViejo = true;
+
     if (flow === "out" && selectedOutflowClient) {
       // Verificar si el balde existe en ENTRADA
       const { data: existingInflow, error: checkError } = await supabase
@@ -275,7 +269,7 @@ export default function App() {
         return;
       }
 
-      // Guardar en salida del cliente
+      // Guardar en salida del cliente como balde viejo
       const flavor = flavors.find(f => f.name === selectedFlavor);
       const clientSaved = await insertClientMovement(selectedOutflowClient.id, {
         flow: ticketFlow,
@@ -286,9 +280,9 @@ export default function App() {
         weightKg: ticketWeightKg,
         pricePerKg: ticketPricePerKg,
         total,
-        status: "ok"
+        status: "ok",
+        esBaldeViejo
       });
-      // Usar función para evitar problemas de closure
       setAllClientMovements(prev => [clientSaved, ...prev]);
       setClientRefreshTrigger(prev => prev + 1);
       saved = clientSaved;
@@ -303,7 +297,8 @@ export default function App() {
         weightKg: ticketWeightKg,
         pricePerKg: ticketPricePerKg,
         total,
-        status: "ok"
+        status: "ok",
+        esBaldeViejo
       });
     }
 
@@ -313,7 +308,6 @@ export default function App() {
     await refresh();
     toast("Guardado", { description: `${ticketFlow === "in" ? "Entrada" : "Salida"} de ${selectedFlavor} registrada.` });
 
-    // Limpiar para siguiente entrada
     setTimeout(() => {
       setSelectedFlavor(null);
       setTicketPricePerKg(null);
@@ -371,7 +365,7 @@ export default function App() {
 
     // Si hay cliente seleccionado en salida, guardar en client_movements
     if (flow === "out" && selectedOutflowClient) {
-      // Verificar si el balde existe en ENTRADA antes de guardar en SALIDA
+      // Verificar si el balde existe en ENTRADA
       const { data: existingInflow, error: checkError } = await supabase
         .from('movements')
         .select('id')
@@ -387,15 +381,26 @@ export default function App() {
         return;
       }
 
-      // Si NO existe en entrada, RECHAZAR
+      // Si NO existe en entrada, buscar si existe como balde viejo (manual)
+      let esBaldeViejo = false;
       if (!existingInflow) {
-        toast("❌ Balde no existe en stock", {
-          description: `${selectedFlavor} debe registrarse primero en ENTRADA`
-        });
-        setPendingScan(null);
-        setUiState("armed");
-        setMessage("Balde rechazado. Esperando siguiente escaneo...");
-        return;
+        // Buscar en movimientos de entrada manuales (esBaldeViejo)
+        const { data: manualInflow } = await supabase
+          .from('movements')
+          .select('id, esBaldeViejo')
+          .eq('barcode', pendingScan.barcode)
+          .eq('flavor_name', selectedFlavor)
+          .eq('flow', 'in');
+
+        if (manualInflow && manualInflow.length > 0 && manualInflow[0].esBaldeViejo) {
+          esBaldeViejo = true;
+        } else {
+          toast("Este balde no está ingresado ni manualmente, ni por escáner. Es un balde sin entrada.");
+          setPendingScan(null);
+          setUiState("armed");
+          setMessage("Balde rechazado. Esperando siguiente escaneo...");
+          return;
+        }
       }
 
       const flavor = flavors.find(f => f.name === selectedFlavor);
@@ -408,9 +413,9 @@ export default function App() {
         weightKg: pendingScan.weightKg,
         pricePerKg: ticketPricePerKg,
         total,
-        status: "ok"
+        status: "ok",
+        esBaldeViejo
       });
-      // Usar función para evitar problemas de closure
       setAllClientMovements(prev => [clientSaved, ...prev]);
       setClientRefreshTrigger(prev => prev + 1);
       saved = clientSaved;

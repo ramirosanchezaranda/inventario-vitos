@@ -977,6 +977,9 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient, onCli
                                 </TableCell>
                                 <TableCell className="text-sm text-muted-foreground">
                                   {m.flavorName}
+                                  {m.esBaldeViejo && (
+                                    <span className="ml-2 px-2 py-0.5 rounded bg-yellow-100 text-yellow-800 text-xs font-semibold">balde viejo</span>
+                                  )}
                                 </TableCell>
                                 <TableCell className="text-muted-foreground text-xs">{m.plu || "—"}</TableCell>
                                 <TableCell className="text-right">
