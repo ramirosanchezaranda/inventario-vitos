@@ -14,7 +14,7 @@ type Props = {
   onUpdatePrice?: (id: string, newPricePerKg: number) => Promise<void>;
 };
 
-type SortField = "createdAt" | "flavorName" | "weightKg" | "pricePerKg" | "total" | "baldes";
+type SortField = "createdAt" | "flavorName" | "plu" | "weightKg" | "pricePerKg" | "total" | "baldes";
 type SortDirection = "asc" | "desc";
 
 const getBaldeColor = (count: number) => {
@@ -80,8 +80,19 @@ export default function MovementsTable({ rows, onVoid, allFlavors = [], onUpdate
           return 0;
         }
 
-        let aVal: any = sortField === "createdAt" ? new Date(a.createdAt).getTime() : a[sortField];
-        let bVal: any = sortField === "createdAt" ? new Date(b.createdAt).getTime() : b[sortField];
+        let aVal: any;
+        let bVal: any;
+
+        if (sortField === "createdAt") {
+          aVal = new Date(a.createdAt).getTime();
+          bVal = new Date(b.createdAt).getTime();
+        } else if (sortField === "plu") {
+          aVal = a.plu ? parseInt(a.plu) : null;
+          bVal = b.plu ? parseInt(b.plu) : null;
+        } else {
+          aVal = a[sortField];
+          bVal = b[sortField];
+        }
 
         if (aVal == null) return 1;
         if (bVal == null) return -1;
@@ -109,6 +120,12 @@ export default function MovementsTable({ rows, onVoid, allFlavors = [], onUpdate
       if (sortField === "flavorName") {
         aVal = flavorA;
         bVal = flavorB;
+      } else if (sortField === "plu") {
+        // Usar el PLU del primer movimiento de cada grupo
+        const aPlu = movementsA[0]?.plu;
+        const bPlu = movementsB[0]?.plu;
+        aVal = aPlu ? parseInt(aPlu) : null;
+        bVal = bPlu ? parseInt(bPlu) : null;
       } else if (sortField === "createdAt") {
         // Usar el último/primer movimiento según dirección
         const aMovement = movementsA[sortDirection === "desc" ? 0 : movementsA.length - 1];
