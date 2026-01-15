@@ -34,11 +34,7 @@ type Props = {
   refreshTrigger?: number;
 };
 
-<<<<<<< HEAD
-type SortField = "flavorName" | "countOut" | "totalOut" | "averagePricePerKgOut" | "totalPrice" | "createdAt";
-=======
-type SortField = "flavorName" | "plu" | "countOut" | "totalOut" | "averagePricePerKgOut" | "totalPrice";
->>>>>>> 1735b15e5f94878c31787b79afa43f9df5a2bf26
+type SortField = "flavorName" | "plu" | "countOut" | "totalOut" | "averagePricePerKgOut" | "totalPrice" | "createdAt";
 type SortDirection = "asc" | "desc";
 
 type MovementSortField = "createdAt" | "flavorName" | "weightKg" | "pricePerKg" | "total";
