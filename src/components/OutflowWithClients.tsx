@@ -887,11 +887,8 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient, onCli
                                 <span>{lastMovement ? fmtTime(lastMovement.createdAt) : "—"}</span>
                               </span>
                             </TableCell>
-<<<<<<< HEAD
                             <TableCell className="font-semibold">{item.flavorName}</TableCell>
-=======
                             <TableCell className="text-muted-foreground text-xs">{item.plu || "—"}</TableCell>
->>>>>>> 1735b15e5f94878c31787b79afa43f9df5a2bf26
                             <TableCell className="text-right">{item.totalOut.toFixed(3)} kg</TableCell>
                             <TableCell className="text-right">
                               {item.averagePricePerKgOut ? `$${item.averagePricePerKgOut}` : "—"}
@@ -919,33 +916,6 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient, onCli
                           </TableRow>
 
                           {/* Filas de movimientos (solo si está expandido) */}
-<<<<<<< HEAD
-                          {isExpanded && flavorMovements.map((m) => (
-                            <TableRow key={m.id} className="bg-card/50">
-                              <TableCell className="font-mono text-xs pl-8">
-                                {fmtTime(m.createdAt)}
-                              </TableCell>
-                              <TableCell className="text-sm text-muted-foreground">
-                                {m.flavorName}
-                              </TableCell>
-                              <TableCell className="text-right">
-                                {m.weightKg != null ? m.weightKg.toFixed(3) : "—"}
-                              </TableCell>
-                              <TableCell className="text-right">
-                                {m.pricePerKg != null ? `$${m.pricePerKg}` : "—"}
-                              </TableCell>
-                              <TableCell className="text-right">
-                                {m.total != null ? `$${m.total}` : "—"}
-                              </TableCell>
-                              <TableCell className="text-center text-muted-foreground text-sm">
-                                1 balde
-                              </TableCell>
-                              <TableCell className="text-center">
-                                <Button
-                                  variant="danger"
-                                  size="sm"
-                                  onClick={(e) => {
-=======
                           {isExpanded && flavorMovements.map((m) => {
                             const isEditingPrice = editingPriceId === m.id;
                             const isIncomplete = m.weightKg == null || m.pricePerKg == null;
@@ -957,6 +927,9 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient, onCli
                               >
                                 <TableCell className="font-mono text-xs pl-8">
                                   {fmtTime(m.createdAt)}
+                                </TableCell>
+                                <TableCell className="text-sm text-muted-foreground">
+                                  {m.flavorName}
                                 </TableCell>
                                 <TableCell className="text-muted-foreground text-xs">{m.plu || "—"}</TableCell>
                                 <TableCell className="text-right">
@@ -1014,7 +987,6 @@ export default function OutflowWithClients({ rows, onVoid, selectedClient, onCli
                                     variant="danger"
                                     size="sm"
                                     onClick={(e) => {
->>>>>>> 1735b15e5f94878c31787b79afa43f9df5a2bf26
                                     e.stopPropagation();
                                     handleVoidMovement(m.id);
                                   }}
