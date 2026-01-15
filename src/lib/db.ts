@@ -785,3 +785,71 @@ export async function getStockForFlavor(flavorName: string): Promise<{ available
   return { available, entrada, salida };
 }
 
+// Funciones para auditoría de exportaciones PDF
+export async function listPdfExports(clientId: string): Promise<any[]> {
+  const { data, error } = await supabase
+    .from('pdf_exports_audit')
+    .select('*')
+    .eq('client_id', clientId)
+    .order('exported_at', { ascending: false });
+
+  if (error) throw error;
+  return data || [];
+}
+
+export async function revertPdfExport(exportId: string): Promise<void> {
+  // Obtener el registro de auditoría
+  const { data: audit, error: fetchError } = await supabase
+    .from('pdf_exports_audit')
+    .select('*')
+    .eq('id', exportId)
+    .single();
+
+  if (fetchError) throw fetchError;
+  if (!audit) throw new Error('Export audit not found');
+  if (!audit.revertible) throw new Error('This export is not revertible');
+
+  // Restaurar los movimientos de entrada eliminados
+  const deletedInflows = audit.deleted_inflows as any[];
+  for (const inflow of deletedInflows) {
+    await supabase
+      .from('movements')
+      .insert({
+        id: inflow.id,
+        created_at: inflow.created_at,
+        flow: inflow.flow,
+        flavor_name: inflow.flavor_name,
+        plu: inflow.plu,
+        barcode: inflow.barcode,
+        raw: inflow.raw,
+        weight_kg: inflow.weight_kg,
+        price_per_kg: inflow.price_per_kg,
+        total: inflow.total,
+        status: 'ok'
+      });
+  }
+
+  // Eliminar los movimientos de cliente que se exportaron
+  const exportedMovements = audit.exported_movements as any[];
+  for (const movement of exportedMovements) {
+    await supabase
+      .from('client_movements')
+      .delete()
+      .eq('id', movement.id);
+  }
+
+  // Marcar la auditoría como revertida
+  await supabase
+    .from('pdf_exports_audit')
+    .update({ revertible: false })
+    .eq('id', exportId);
+}
+
+export async function deletePdfExport(exportId: string): Promise<void> {
+  const { error } = await supabase
+    .from('pdf_exports_audit')
+    .delete()
+    .eq('id', exportId);
+
+  if (error) throw error;
+}
