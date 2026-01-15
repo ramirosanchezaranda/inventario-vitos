@@ -955,7 +955,7 @@ export default function App() {
       {/* Footer con versión */}
       <footer className="fixed bottom-0 left-0 right-0 bg-card border-t border-border py-2 px-4">
         <div className="text-center text-xs text-muted-foreground">
-          Helado Scan v1.0.8
+          Helado Scan v1.0.10
         </div>
       </footer>
     </div>
