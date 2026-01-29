@@ -207,7 +207,11 @@ export default function MovementsTable({ rows, onVoid, allFlavors = [], onUpdate
                 </TableHead>
                 <TableHead className="sticky top-0 bg-card">Código</TableHead>
                 <TableHead className="sticky top-0 bg-card">Estado</TableHead>
-                <TableHead className="sticky top-0 bg-card text-right">Acción</TableHead>
+                <TableHead className="sticky top-0 bg-card text-right">
+                  <div className="flex items-center justify-end gap-2">
+                    Acción
+                  </div>
+                </TableHead>
               </TableRow>
             </TableHeader>
 
@@ -244,7 +248,23 @@ export default function MovementsTable({ rows, onVoid, allFlavors = [], onUpdate
                       <TableCell className={`font-bold text-base ${getBaldeColor(flavorTotals.count)}`}>{flavorTotals.count}</TableCell>
                       <TableCell></TableCell>
                       <TableCell></TableCell>
-                      <TableCell></TableCell>
+                      <TableCell className="text-right">
+                        <Button
+                          type="button"
+                          variant="danger"
+                          size="sm"
+                          className="h-7 px-2 text-xs"
+                          title={`Eliminar todos los movimientos de ${flavorName}`}
+                          onClick={e => {
+                            e.stopPropagation();
+                            if (window.confirm(`¿Seguro que quieres eliminar TODOS los movimientos de ${flavorName}?`)) {
+                              movements.forEach(m => onVoid(m.id));
+                            }
+                          }}
+                        >
+                          🗑️ Eliminar
+                        </Button>
+                      </TableCell>
                     </TableRow>
 
                     {/* Filas de movimientos (solo si está expandido) */}
