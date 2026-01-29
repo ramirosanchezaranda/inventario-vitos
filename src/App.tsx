@@ -132,6 +132,23 @@ export default function App() {
 
   const [inflowRows, setInflowRows] = useState<Movement[]>([]);
 
+  // Limpieza de movimientos huérfanos al iniciar la app
+  useEffect(() => {
+    async function cleanOrphanMovements() {
+      try {
+        // Elimina movimientos de salida sin cliente (huérfanos)
+        if (typeof window !== 'undefined') {
+          const { cleanOrphanClientOutflows, cleanOrphanGeneralOutflows } = await import("./lib/db");
+          await cleanOrphanClientOutflows?.();
+          await cleanOrphanGeneralOutflows?.();
+        }
+      } catch (e) {
+        console.error("Error limpiando movimientos huérfanos", e);
+      }
+    }
+    cleanOrphanMovements();
+  }, []);
+
   async function refresh() {
     if (flow === "stock") {
       const stock = await getStock();
@@ -349,6 +366,17 @@ export default function App() {
       toast("Falta cliente", { description: "Seleccioná un cliente antes de confirmar." });
       setShowClientAlert(true);
       return;
+    }
+
+    // Validar stock disponible para salida
+    if (flow === "out") {
+      // Verificar stock disponible para el gusto
+      const { getStockForFlavor } = await import("./lib/db");
+      const stock = await getStockForFlavor(selectedFlavor);
+      if (!stock || stock.available <= 0) {
+        toast("Sin stock disponible", { description: `No hay stock disponible para ${selectedFlavor}` });
+        return;
+      }
     }
     // Validar que haya precio
     if (ticketPricePerKg == null || ticketPricePerKg <= 0) {

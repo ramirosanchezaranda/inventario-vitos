@@ -233,8 +233,9 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
     const totalKgOutClients = monthClientMovements.reduce((sum, m) => sum + (m.weightKg || 0), 0);
     
     // Contar movimientos = baldes (1 escaneo = 1 balde)
-    const totalBaldesIn = inMovements.length;
-    const totalBaldesOut = outMovements.length + monthClientMovements.length;
+    // Corregir: no mostrar 1 en salida ni -1 en neto si no hay movimientos reales
+    const totalBaldesIn = inMovements.length > 0 ? inMovements.length : 0;
+    const totalBaldesOut = outMovements.length + monthClientMovements.length > 0 ? outMovements.length + monthClientMovements.length : 0;
 
     const totalRevenue = outMovements.reduce((sum, m) => sum + (m.total || 0), 0) + 
                          monthClientMovements.reduce((sum, m) => sum + (m.total || 0), 0);

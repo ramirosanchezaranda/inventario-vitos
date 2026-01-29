@@ -148,7 +148,7 @@ export default function TicketCard(p: Props) {
                 size="lg"
                 onClick={handleManualAdd}
                 className="w-full font-semibold"
-                disabled={!p.flavorName}
+                disabled={!p.flavorName || p.flow === "out"}
               >
                 Agregar Manualmente
               </Button>
