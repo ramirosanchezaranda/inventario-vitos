@@ -1,35 +1,4 @@
 // Limpieza de movimientos huérfanos (sin cliente o sin entrada)
-export async function cleanOrphanClientOutflows(): Promise<number> {
-  // Elimina movimientos en client_movements sin client_id válido
-  const { data: clients } = await supabase.from('clients').select('id');
-  const validClientIds = (clients || []).map(c => c.id);
-  const { data: orphans } = await supabase
-    .from('client_movements')
-    .select('id, client_id')
-    .not('client_id', 'in', `(${validClientIds.map(id => `'${id}'`).join(',')})`);
-  if (orphans && orphans.length > 0) {
-    const ids = orphans.map(o => o.id);
-    await supabase.from('client_movements').delete().in('id', ids);
-    console.log(`🧹 Eliminados ${ids.length} client_movements huérfanos`);
-    return ids.length;
-  }
-  return 0;
-}
-
-export async function cleanOrphanGeneralOutflows(): Promise<number> {
-  // Elimina movimientos en movements de salida (flow='out') que no tengan entrada correspondiente
-  const { data: inflows } = await supabase.from('movements').select('barcode').eq('flow', 'in');
-  const inflowBarcodes = new Set((inflows || []).map(i => i.barcode));
-  const { data: outflows } = await supabase.from('movements').select('id, barcode').eq('flow', 'out');
-  const orphanOutflows = (outflows || []).filter(o => !inflowBarcodes.has(o.barcode));
-  if (orphanOutflows.length > 0) {
-    const ids = orphanOutflows.map(o => o.id);
-    await supabase.from('movements').delete().in('id', ids);
-    console.log(`🧹 Eliminados ${ids.length} movements de salida huérfanos`);
-    return ids.length;
-  }
-  return 0;
-}
 import type { Flavor, Movement, Flow, StockItem, Client, ClientMovement } from "./types";
 import { uid } from "./utils";
 import { supabase } from "./supabase";
@@ -96,8 +65,10 @@ export async function seedFlavorsIfEmpty() {
     .limit(1);
 
   if (error) throw error;
-  
-  // SIEMPRE actualizar el catálogo para asegurar PLUs correctos
+  // Con gustos cargados no se toca nada: volver a escribir el catálogo en cada
+  // apertura pisaba los precios que cambió el local.
+  if (existing && existing.length > 0) return;
+
   const catalog: Array<{ sortOrder: number; name: string; plu: string; pricePerKg?: number }> = [
     { sortOrder: 1, name: "Dulce de leche", plu: "000001", pricePerKg: 9500 },
     { sortOrder: 2, name: "Dulce de leche cabsha", plu: "000002", pricePerKg: 9500 },

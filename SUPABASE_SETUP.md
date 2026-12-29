@@ -17,6 +17,11 @@
 5. Haz clic en **Run** para ejecutar el script
 6. Verifica que las tablas `flavors` y `movements` se crearon correctamente en la pestaña **Table Editor**
 
+### 2 bis. Pedir contraseña
+
+Seguí los pasos que están al principio de `supabase/01_solo_con_contrasena.sql`.
+Hasta correr ese archivo, la app no puede leer ni guardar datos.
+
 ### 3. Obtener las credenciales de Supabase
 
 1. En el panel de Supabase, ve a **Settings** → **API**

@@ -579,14 +579,14 @@ export default function MonthlyControl({ movements, clients, clientMovements }: 
     <div className="space-y-4">
       {/* Selector de mes */}
       <div className="flex items-center justify-between bg-card border border-border rounded-lg p-3">
-        <Button variant="secondary" onClick={() => changeMonth(-1)}>
-          ← Anterior
+        <Button variant="secondary" className="px-3 sm:px-6" aria-label="Mes anterior" onClick={() => changeMonth(-1)}>
+          ← <span className="hidden sm:inline sm:ml-1">Anterior</span>
         </Button>
         <div className="text-lg font-semibold">
           {monthNames[selectedMonth]} {selectedYear}
         </div>
-        <Button variant="secondary" onClick={() => changeMonth(1)}>
-          Siguiente →
+        <Button variant="secondary" className="px-3 sm:px-6" aria-label="Mes siguiente" onClick={() => changeMonth(1)}>
+          <span className="hidden sm:inline sm:mr-1">Siguiente</span> →
         </Button>
       </div>
 
