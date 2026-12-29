@@ -70,51 +70,8 @@ ALTER TABLE movements ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clients ENABLE ROW LEVEL SECURITY;
 ALTER TABLE client_movements ENABLE ROW LEVEL SECURITY;
 
--- Políticas de acceso público (ajusta según tus necesidades de seguridad)
-CREATE POLICY "Permitir lectura pública de flavors" ON flavors
-  FOR SELECT USING (true);
+-- Las reglas de acceso están en supabase/01_solo_con_contrasena.sql.
 
-CREATE POLICY "Permitir inserción pública de flavors" ON flavors
-  FOR INSERT WITH CHECK (true);
-
-CREATE POLICY "Permitir actualización pública de flavors" ON flavors
-  FOR UPDATE USING (true);
-
-CREATE POLICY "Permitir lectura pública de movements" ON movements
-  FOR SELECT USING (true);
-
-CREATE POLICY "Permitir inserción pública de movements" ON movements
-  FOR INSERT WITH CHECK (true);
-
-CREATE POLICY "Permitir actualización pública de movements" ON movements
-  FOR UPDATE USING (true);
-
-CREATE POLICY "Permitir eliminación pública de movements" ON movements
-  FOR DELETE USING (true);
-
-CREATE POLICY "Permitir lectura pública de clients" ON clients
-  FOR SELECT USING (true);
-
-CREATE POLICY "Permitir inserción pública de clients" ON clients
-  FOR INSERT WITH CHECK (true);
-
-CREATE POLICY "Permitir actualización pública de clients" ON clients
-  FOR UPDATE USING (true);
-
-CREATE POLICY "Permitir eliminación pública de clients" ON clients
-  FOR DELETE USING (true);
-
-CREATE POLICY "Permitir lectura pública de client_movements" ON client_movements
-  FOR SELECT USING (true);
-
-CREATE POLICY "Permitir inserción pública de client_movements" ON client_movements
-  FOR INSERT WITH CHECK (true);
-
-CREATE POLICY "Permitir actualización pública de client_movements" ON client_movements
-  FOR UPDATE USING (true);
-
-CREATE POLICY "Permitir eliminación pública de client_movements" ON client_movements
-  FOR DELETE USING (true);
 -- Crear tabla de auditoría de exportaciones de PDF
 CREATE TABLE IF NOT EXISTS pdf_exports_audit (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -132,15 +89,3 @@ CREATE INDEX IF NOT EXISTS idx_pdf_exports_exported_at ON pdf_exports_audit(expo
 -- Habilitar RLS para auditoría
 ALTER TABLE pdf_exports_audit ENABLE ROW LEVEL SECURITY;
 
--- Políticas de acceso para auditoría
-CREATE POLICY "Permitir lectura pública de pdf_exports_audit" ON pdf_exports_audit
-  FOR SELECT USING (true);
-
-CREATE POLICY "Permitir inserción pública de pdf_exports_audit" ON pdf_exports_audit
-  FOR INSERT WITH CHECK (true);
-
-CREATE POLICY "Permitir actualización pública de pdf_exports_audit" ON pdf_exports_audit
-  FOR UPDATE USING (true);
-
-CREATE POLICY "Permitir eliminación pública de pdf_exports_audit" ON pdf_exports_audit
-  FOR DELETE USING (true);

@@ -115,7 +115,7 @@ export default function StockTable({ items, onDelete }: Props) {
   return (
     <div className="rounded-lg border border-border overflow-hidden">
       {/* Contenedor con scroll para tablas grandes */}
-      <div className="max-h-[calc(100vh-520px)] lg:max-h-[calc(100vh-300px)] overflow-auto">
+      <div className="max-h-[60vh] lg:max-h-[calc(100vh-300px)] overflow-auto">
         <Table>
           {/* Encabezado de la tabla */}
           <TableHeader className="sticky top-0 z-10 bg-card">

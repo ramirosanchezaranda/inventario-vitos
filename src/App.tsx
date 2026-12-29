@@ -61,8 +61,6 @@ export default function App() {
   const lastSuccessfulScanRef = useRef<number>(0); // Timestamp del último scan exitoso
   const MIN_SCAN_INTERVAL_MS = 2; // Mínimo 2ms entre scans exitosos
 
-  const isMobile = useMemo(() => window.innerWidth < 900, []);
-
   // Generar código de barras EAN-13 basado en PLU y peso
   function generateBarcode(plu: string | null, weightKg: number | null): string | null {
     if (!plu || weightKg == null || weightKg <= 0) return null;
@@ -131,23 +129,6 @@ export default function App() {
   }, [stockItems]);
 
   const [inflowRows, setInflowRows] = useState<Movement[]>([]);
-
-  // Limpieza de movimientos huérfanos al iniciar la app
-  useEffect(() => {
-    async function cleanOrphanMovements() {
-      try {
-        // Elimina movimientos de salida sin cliente (huérfanos)
-        if (typeof window !== 'undefined') {
-          const { cleanOrphanClientOutflows, cleanOrphanGeneralOutflows } = await import("./lib/db");
-          await cleanOrphanClientOutflows?.();
-          await cleanOrphanGeneralOutflows?.();
-        }
-      } catch (e) {
-        console.error("Error limpiando movimientos huérfanos", e);
-      }
-    }
-    cleanOrphanMovements();
-  }, []);
 
   async function refresh() {
     if (flow === "stock") {
@@ -836,13 +817,16 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen p-4">
+    <div className="min-h-screen p-4 pb-14">
       <div className="mb-4 flex items-center justify-between">
         <div>
           <div className="text-lg font-bold">Helado Scan</div>
           <div className="text-sm font-medium text-muted-foreground">Elegí gusto → escaneá → se guarda</div>
         </div>
         <div className="flex gap-2 items-center">
+          <Button variant="secondary" size="sm" onClick={() => void supabase.auth.signOut()}>
+            Salir
+          </Button>
           <ThemeToggle />
         </div>
       </div>
@@ -904,17 +888,12 @@ export default function App() {
             </div>
           </div>
 
-          {isMobile ? (
-            <div className="text-xs text-muted-foreground">
-              Mobile: los gustos quedan abajo por el layout. Si querés una barra fija tipo "dock", la hacemos.
-            </div>
-          ) : null}
         </div>
 
         {/* Derecha: Tablas (rectángulo vertical ancho) */}
         <div className="min-h-0 flex flex-col gap-4">
             <div className="flex flex-wrap items-center gap-2">
-              <Tabs value={flow} onValueChange={(v) => setFlow(v as "in" | "out" | "stock" | "monthly")}>
+              <Tabs className="max-w-full" value={flow} onValueChange={(v) => setFlow(v as "in" | "out" | "stock" | "monthly")}>
                 <TabsList>
                   <TabsTrigger value="in">Entrada</TabsTrigger>
                   <TabsTrigger value="out">Salida</TabsTrigger>
@@ -984,11 +963,6 @@ export default function App() {
             </div>
           </div>
 
-          {isMobile ? (
-            <div className="text-xs text-muted-foreground">
-              Mobile: los gustos quedan abajo por el layout. Si querés una barra fija tipo “dock”, la hacemos.
-            </div>
-          ) : null}
         </div>
 
 
